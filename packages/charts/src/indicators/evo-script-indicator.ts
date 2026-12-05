@@ -103,6 +103,7 @@ class EvoImpl {
     constructor(private readonly host: any, readonly core: EvoScriptCore) {
         core.onChange = () => this.onCoreChange();
         core.onSettings = () => this.syncOptions();
+        core.onHostsAlert = () => this.host.ensureCalculated();
         this.syncOptions(false);
     }
 
@@ -474,6 +475,8 @@ export class EvoScriptOverlayIndicator extends OverlayIndicator {
 
     setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number }): void { this.core.setContext(ctx); }
     calculate(sourceData: BarData[]): void { this._impl.calculate(sourceData); }
+    /** Hidden scripts skip runs, except ones that host an alert or are strategies (those must keep producing results) */
+    protected _lazyWhenHidden(): boolean { return !this.core.keepsRunningHidden(); }
     recalculate(): void { this.core.rerun(); }
     getRange(): IndicatorRange { return this._impl.range(); }
     getDescription(): string { return this._impl.description(); }
@@ -515,6 +518,8 @@ export class EvoScriptPanelIndicator extends PanelIndicator {
 
     setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number }): void { this.core.setContext(ctx); }
     calculate(sourceData: BarData[]): void { this._impl.calculate(sourceData); }
+    /** Hidden scripts skip runs, except ones that host an alert or are strategies (those must keep producing results) */
+    protected _lazyWhenHidden(): boolean { return !this.core.keepsRunningHidden(); }
     recalculate(): void { this.core.rerun(); }
     getRange(vr?: { from: number; to: number } | null): IndicatorRange { return this._impl.range(vr, true); }
     /** Main pane: autoscale contribution / drawing of the force_overlay items and strategy markers */

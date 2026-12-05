@@ -882,6 +882,7 @@ export class IndicatorPaneWidget implements Disposable {
         const visibleRange = this._timeScale.visibleRange();
 
         for (const indicator of this._indicators) {
+            if (!indicator.shown) continue; // a hidden (stale) indicator must not skew the autoscale
             const range = indicator.getRange(visibleRange);
 
             // Use fixed range if available (e.g., RSI 0-100)

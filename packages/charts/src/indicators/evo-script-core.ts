@@ -872,6 +872,15 @@ export class EvoScriptCore {
 
     /** Called when output/status changed (host indicator rebuilds its data and redraws) */
     onChange: (() => void) | null = null;
+    /** An active script alert is bound to this core (set by the script alert runner); it must run even while hidden */
+    hostsAlert = false;
+    /** Fired when `hostsAlert` turns true: the indicator catches up on runs skipped while it was hidden */
+    onHostsAlert: (() => void) | null = null;
+    /** Hidden indicators normally skip script runs; alert hosts and strategies keep running */
+    keepsRunningHidden(): boolean {
+        // the first run completes regardless of visibility: only then are strategy kind / meta.overlay known
+        return this.lastRunMs === null || this.hostsAlert || !!this.output?.strategy;
+    }
     /** Called after a successful run whose meta.overlay differs from `settings.overlay` */
     onKindMismatch: ((overlay: boolean) => void) | null = null;
     /** Called when persisted settings changed (host indicator mirrors them into its options) */

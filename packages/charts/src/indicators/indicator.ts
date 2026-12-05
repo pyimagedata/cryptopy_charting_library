@@ -90,6 +90,12 @@ export abstract class Indicator {
     protected readonly _dataChanged = new Delegate<void>();
     protected _theme: 'dark' | 'light' = 'dark';
     private _parsedTimeframe: ParsedTimeframe | null = null;
+    /**
+     * Lazy compute: while the indicator is not `shown`, data pushes only store the source and set this flag;
+     * calculate() runs the moment something needs the output (shown again, `data` read, alert / MCP readers).
+     */
+    private _calcStale = false;
+    private _calcRunning = false;
 
     constructor(options: Partial<IndicatorOptions> = {}) {
         this._options = { ...defaultIndicatorOptions, ...options };
@@ -142,8 +148,47 @@ export abstract class Indicator {
         return this._options;
     }
 
+    /**
+     * Output points. Reading them brings a lazily skipped (hidden) indicator up to date first; for remote
+     * (server-computed) indicators that also starts their debounced fetch (on demand, intended).
+     */
     get data(): readonly IndicatorDataPoint[] {
+        this.ensureCalculated();
         return this._data;
+    }
+
+    /**
+     * Hidden indicators skip calculate() on data updates. Subclasses return false when they must keep
+     * computing while hidden (e.g. Evo Script that hosts an alert or a strategy).
+     */
+    protected _lazyWhenHidden(): boolean {
+        return true;
+    }
+
+    /** Not drawn right now and allowed to skip computing */
+    private _skipCalc(): boolean {
+        return !this.shown && this._lazyWhenHidden();
+    }
+
+    /** Runs the pending lazy calculate(); true when it ran. Never fires dataChanged. */
+    private _runPending(): boolean {
+        if (!this._calcStale || this._calcRunning) return false;
+        this._calcStale = false;
+        this._calcRunning = true;
+        try {
+            this.calculate(this._sourceData);
+        } finally {
+            this._calcRunning = false;
+        }
+        return true;
+    }
+
+    /**
+     * Compute now if a data push / recalculation was skipped while hidden. Cheap flag check otherwise.
+     * Fires dataChanged only when it computed AND the indicator is drawn (a hidden reader needs no redraw).
+     */
+    ensureCalculated(): void {
+        if (this._runPending() && this.shown) this._dataChanged.fire();
     }
 
     get visible(): boolean {
@@ -167,6 +212,8 @@ export abstract class Indicator {
 
     /** Chart timeframe, pushed down by the chart widget (drives `shown`) */
     setTimeframe(timeframe: string): void {
+        // No catch-up here: a setData with the new bars follows in the chart flow (a catch-up would compute on
+        // the old bars first); any other path is covered by the ensureCalculated() safety net in the widget's _draw().
         this._parsedTimeframe = parseTimeframe(timeframe);
     }
 
@@ -236,6 +283,7 @@ export abstract class Indicator {
         } else {
             (this._options as any)[key] = value;
         }
+        if (this._calcStale && this.shown) this.ensureCalculated(); // the interval setting can make it shown
         this._dataChanged.fire();
     }
 
@@ -251,7 +299,11 @@ export abstract class Indicator {
     /** Recompute from the current source data (live settings apply) */
     recalculate(): void {
         if (this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            if (this._skipCalc()) this._calcStale = true;
+            else {
+                this._calcStale = false;
+                this.calculate(this._sourceData);
+            }
         }
         this._dataChanged.fire();
     }
@@ -307,7 +359,13 @@ export abstract class Indicator {
 
         // Recalculate if needed and we have data
         if (needsRecalc && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            if (this._skipCalc()) this._calcStale = true;
+            else {
+                this._calcStale = false;
+                this.calculate(this._sourceData);
+            }
+        } else if (this._calcStale && this.shown) {
+            this.ensureCalculated(); // e.g. the 'visible' key written by the settings dialog
         }
 
         this._dataChanged.fire();
@@ -347,6 +405,12 @@ export abstract class Indicator {
      */
     setData(sourceData: BarData[]): void {
         this._sourceData = sourceData;
+        if (this._skipCalc()) {
+            // hidden: nothing is drawn, so no compute and no redraw; ensureCalculated() catches up on demand
+            this._calcStale = true;
+            return;
+        }
+        this._calcStale = false;
         this.calculate(sourceData);
         this._dataChanged.fire();
     }
@@ -356,6 +420,7 @@ export abstract class Indicator {
      */
     setVisible(visible: boolean): void {
         this._options.visible = visible;
+        if (this._calcStale && this.shown) this._runPending(); // computed before the dataChanged below redraws
         this._dataChanged.fire();
     }
 
@@ -364,6 +429,7 @@ export abstract class Indicator {
      */
     applyOptions(options: Partial<IndicatorOptions>): void {
         this._options = { ...this._options, ...options };
+        if (this._calcStale && this.shown) this._runPending();
         this._dataChanged.fire();
     }
 
@@ -371,6 +437,7 @@ export abstract class Indicator {
      * Get value at a specific index
      */
     getValueAt(index: number): IndicatorDataPoint | null {
+        this.ensureCalculated();
         if (index >= 0 && index < this._data.length) {
             return this._data[index];
         }
@@ -381,6 +448,7 @@ export abstract class Indicator {
      * Cleanup
      */
     destroy(): void {
+        this._calcStale = false;
         this._data = [];
         this._sourceData = [];
         this._dataChanged.destroy();

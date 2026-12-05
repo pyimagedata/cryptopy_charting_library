@@ -427,7 +427,7 @@ export class NewsIndicator extends OverlayIndicator {
 
     private _ensure(): void {
         const want = this._want;
-        if (!want || this._blocked() || !NewsIndicator.defaultProvider || !this._ctx) return;
+        if (!want || !this.shown || this._blocked() || !NewsIndicator.defaultProvider || !this._ctx) return;
         let { from, to } = want;
         const cutoff = this._cutoff();
         if (cutoff !== Infinity) to = Math.min(to, cutoff - 1);

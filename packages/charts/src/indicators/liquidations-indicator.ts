@@ -266,6 +266,16 @@ export class LiquidationsIndicator extends PanelIndicator {
         this._failStreak = 0;
     }
 
+    setVisible(visible: boolean): void {
+        super.setVisible(visible);
+        if (visible) this._scheduleEnsure();
+    }
+
+    setCommonSetting(key: string, value: any): void {
+        super.setCommonSetting(key, value);
+        if (key === 'intervalsVisibilities' && this.shown) this._scheduleEnsure();
+    }
+
     private _scheduleEnsure(): void {
         if (this._ensureTimer !== null) clearTimeout(this._ensureTimer);
         this._ensureTimer = setTimeout(() => {
@@ -290,7 +300,7 @@ export class LiquidationsIndicator extends PanelIndicator {
     private async _ensure(tailOnly = false): Promise<void> {
         const ctx = this._ctx;
         const bars = this._sourceData;
-        if (!ctx || bars.length === 0 || this._blocked || this._inFlight) return;
+        if (!ctx || bars.length === 0 || this._blocked || this._inFlight || !this.shown) return;
         // Replay: the backend has no cursor support; showing nothing avoids leaking future liquidations.
         if (ctx.end !== undefined) return;
         // Back-off after failures: 30 s, 60 s, 120 s ... up to 10 min. The poll tick may land half a period early.

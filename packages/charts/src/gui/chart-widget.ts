@@ -3956,6 +3956,8 @@ export class ChartWidget implements Disposable {
     private _draw(): void {
         this._drawScheduled = false;
         this._syncTimestampsWithSeries();
+        // Safety net for lazy (hidden) indicators: anything that became shown by a path that did not catch up itself
+        for (const ind of this._indicatorManager.allIndicators) if (ind.shown) ind.ensureCalculated();
 
         const crosshair = this._visibleCrosshair();
         let mainPaneLocalY: number | null = null;
@@ -4947,7 +4949,7 @@ export class ChartWidget implements Disposable {
         this._pushIndicatorContext();
 
         const data = this._indicatorManager.sourceData as BarData[];
-        if (data.length > 0 && indicator.data.length === 0) {
+        if (data.length > 0 && indicator.shown && indicator.data.length === 0) {
             indicator.calculate([...data]);
         }
     }
@@ -4963,7 +4965,7 @@ export class ChartWidget implements Disposable {
         this._pushIndicatorContext();
 
         const data = this._indicatorManager.sourceData as BarData[];
-        if (data.length > 0 && indicator.data.length === 0) {
+        if (data.length > 0 && indicator.shown && indicator.data.length === 0) {
             indicator.calculate([...data]);
         }
 

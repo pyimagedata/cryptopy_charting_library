@@ -169,6 +169,13 @@ class ScriptAlertRunner {
     }
 
     private _updateHosted(): void {
+        const active = this._active();
+        for (const c of evoScriptCores()) {
+            const hosted = active.some((a) => this._cores(a).includes(c));
+            if (c.hostsAlert === hosted) continue;
+            c.hostsAlert = hosted;
+            if (hosted) c.onHostsAlert?.();
+        }
         const sig = this._active().filter((a) => this._cores(a).length > 0).map((a) => a.id).sort().join(',');
         if (sig === this._hostedSig) return;
         this._hostedSig = sig;
