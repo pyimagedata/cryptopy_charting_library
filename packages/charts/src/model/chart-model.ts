@@ -462,6 +462,11 @@ export class ChartModel {
         this._invalidated.fire(InvalidateReason.Data);
     }
 
+    /** Re-run autoscale only (no invalidation, no data re-push into indicators). Caller is responsible for redrawing. */
+    refreshAutoscale(): void {
+        this._updatePriceRange();
+    }
+
     lightUpdate(): void {
         this._invalidated.fire(InvalidateReason.Cursor);
     }

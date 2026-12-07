@@ -3935,6 +3935,8 @@ export class ChartWidget implements Disposable {
         this._scheduleDraw();
     }
 
+    private _autoscalePending = false;
+
     private _scheduleDraw(): void {
         if (this._drawScheduled) return;
         this._drawScheduled = true;
@@ -3958,6 +3960,10 @@ export class ChartWidget implements Disposable {
         this._syncTimestampsWithSeries();
         // Safety net for lazy (hidden) indicators: anything that became shown by a path that did not catch up itself
         for (const ind of this._indicatorManager.allIndicators) if (ind.shown) ind.ensureCalculated();
+        if (this._autoscalePending) {
+            this._autoscalePending = false;
+            this._model.refreshAutoscale();
+        }
 
         const crosshair = this._visibleCrosshair();
         let mainPaneLocalY: number | null = null;
@@ -5054,12 +5060,10 @@ export class ChartWidget implements Disposable {
         const rowSig = () => indicatorRowSignature(indicator.name || indicator.options?.name || 'Indicator', indicator.visible);
         let lastRowSig = rowSig();
         const feedsAutoscale = typeof (indicator as any).getAutoscaleExtra === 'function' || typeof (indicator as any).getForcedAutoscaleExtra === 'function';
-        let recalculating = false; // recalculateAllPanes re-pushes the data into the indicator, which fires dataChanged again
         indicator.dataChanged.subscribe(() => {
-            if (feedsAutoscale && !recalculating) {
-                recalculating = true;
-                try { this._model.recalculateAllPanes(); } finally { recalculating = false; }
-            }
+            // Only the autoscale needs the new extra range: coalesce into one refresh in the next _draw (no data re-push)
+            // Also on hide: the provider skips non-shown indicators, so the scale shrinks back
+            if (feedsAutoscale) this._autoscalePending = true;
             this._updateMainLegend();
             // Canli tick'te agac yalnizca satir durumu (ad/gorunurluk) degistiyse yenilenir
             const sig = rowSig();
