@@ -5052,6 +5052,10 @@ export class ChartWidget implements Disposable {
         this._wiredIndicators.add(indicator);
         if (isEvoScriptIndicator(indicator)) {
             indicator.core.timezoneProvider = () => this.getTimezone();
+            indicator.core.chartColorsProvider = () => {
+                const l = this._model.options.layout;
+                return l && l.backgroundColor && l.textColor ? { bg: String(l.backgroundColor), fg: String(l.textColor) } : null;
+            };
             indicator.core.onPersist = () => this._chartStateManager?.requestSave();
             indicator.core.alertContext = () => ({ symbol: this.alertSymbolId(), replay: this._replay.active });
             startScriptAlerts();

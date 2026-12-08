@@ -34,6 +34,8 @@ export interface EvoRunRequest {
     chart: { symbol: string; exchange: string; timeframe: string; tickerid: string } | null;
     /** Forming-bar state (contract 2, section 5). `varip` is opaque: copied from the previous output of the same run key. */
     realtime?: { forming: boolean; varip?: unknown };
+    /** chart.bg_color / chart.fg_color of the owning chart (hex strings); absent when the host cannot tell */
+    chartColors?: { bg: string; fg: string };
     /** Phase 4: strategy() argument overrides (only the whitelisted keys of sanitizeStrategyOverrides); absent when none */
     strategyOverrides?: Record<string, unknown>;
 }
@@ -889,10 +891,16 @@ export class EvoScriptCore {
     onPersist: (() => void) | null = null;
     /** Chart time zone provider (set by the chart widget) */
     timezoneProvider: (() => string) | null = null;
+    /** Chart background / text colour provider (set by the chart widget; chart.bg_color / chart.fg_color) */
+    chartColorsProvider: (() => { bg: string; fg: string } | null) | null = null;
     /** Alert symbol id + replay state of the owning chart (set by the chart widget; script alerts) */
     alertContext: (() => { symbol: string; replay: boolean }) | null = null;
     /** Facts about the last successful run for the script alert evaluator; null while there is no valid output */
     runInfo: EvoRunInfo | null = null;
+
+    private _chartColorsField(): { chartColors?: { bg: string; fg: string } } {
+        try { const c = this.chartColorsProvider?.(); return c && c.bg && c.fg ? { chartColors: c } : {}; } catch { return {}; }
+    }
 
     private _runTimes: Float64Array = new Float64Array(0);
     private _seq = 0;
@@ -1208,6 +1216,7 @@ export class EvoScriptCore {
                     tickerid: this._ctx.exchange ? `${this._ctx.exchange}:${this._ctx.symbol}` : this._ctx.symbol,
                 } : null,
                 realtime: varip !== undefined ? { forming, varip } : { forming },
+                ...this._chartColorsField(),
                 ...(so && Object.keys(so).length > 0 ? { strategyOverrides: { ...so } } : {}),
             });
         } catch (e) {
