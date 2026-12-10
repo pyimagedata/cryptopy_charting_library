@@ -822,7 +822,7 @@ export function openAlertDialog(opts: AlertDialogOptions): AlertDialogHandle {
         nHook.box.disabled = true;
         nHook.wrap.style.cursor = 'default';
         nHook.wrap.style.color = p.disabled;
-        hookBlock.appendChild(el('div', `margin: 4px 0 0 28px; font-size: 12px; color: ${p.sub};`, t('Webhook is available on the PRO plan')));
+        hookBlock.appendChild(el('div', `margin: 4px 0 0 28px; font-size: 12px; color: ${p.sub};`, t('Webhook is available on the Premium plan')));
     }
     nHook.box.addEventListener('change', () => { syncHook(); if (nHook.box.checked) hookInput.focus(); });
     syncHook();

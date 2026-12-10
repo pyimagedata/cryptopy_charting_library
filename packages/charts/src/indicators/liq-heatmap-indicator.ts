@@ -390,7 +390,7 @@ export class LiqHeatmapIndicator extends OverlayIndicator {
 
     private _statusText(): string {
         if (this._denied === 401) return t('login required');
-        if (this._denied === 403) return t('premium required');
+        if (this._denied === 403) return t('membership required');
         if (this._unsupportedMap || this._unsupportedSrv) return t('unsupported symbol (Binance futures only)');
         if (this._periodUnavailable) return t('this period is not available for this symbol (up to ~1 month of history)');
         const parts: string[] = [

@@ -8,10 +8,12 @@
  * (multi-chart layout) and the access is a property of the user, not of one chart.
  */
 
+import { planDisplayName } from '../../helpers/plan-names';
+
 export interface IndicatorAccess {
     /** Catalogue ids (indicator_catalog.ts) the user may use. */
     allowed: string[];
-    /** id -> plan needed ("PLUS" / "PRO"); null = admin only. Missing id = unknown. */
+    /** id -> plan needed (code "PLUS" / "PRO"); null = admin only. Missing id = unknown. */
     required?: Record<string, string | null>;
 }
 
@@ -75,10 +77,10 @@ export function isIndicatorAllowed(access: IndicatorAccess | null | undefined, i
     return access.allowed.indexOf(id) >= 0;
 }
 
-/** Plan label for a locked indicator: "PLUS" / "PRO", or "Admin" when only staff may use it. */
+/** Plan label for a locked indicator: displayed tier name ("Pro" / "Premium" for codes PLUS / PRO), or "Admin" when only staff may use it. */
 export function requiredPlanLabel(access: IndicatorAccess | null | undefined, id: string): string {
     const plan = access?.required?.[id];
-    return plan ? String(plan).toUpperCase() : 'Admin';
+    return plan ? planDisplayName(plan) : 'Admin';
 }
 
 type Listener = (access: IndicatorAccess | null) => void;

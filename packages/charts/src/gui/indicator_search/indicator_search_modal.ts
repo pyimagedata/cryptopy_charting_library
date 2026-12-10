@@ -576,7 +576,7 @@ export class IndicatorSearchModal {
 
             if (ind.remote) {
                 const tag = document.createElement('span');
-                tag.textContent = t('Premium');
+                tag.textContent = t('Custom');
                 tag.style.cssText = `color: ${c.muted}; font-size: 11px; border: 1px solid ${c.border}; border-radius: 3px; padding: 0 5px; line-height: 16px; flex-shrink: 0;`;
                 row.appendChild(tag);
             }

@@ -222,7 +222,7 @@ export function accessNoticeText(
     indicatorName: string
 ): string | null {
     if (remote.denied === null) return null;
-    const message = remote.denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a PRO membership');
+    const message = remote.denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a Premium membership');
     return `${indicatorName}: ${message}`;
 }
 
@@ -241,7 +241,7 @@ export function drawAccessNotice(
     ctx.font = `${12 * vpr}px ${canvasSans()}`;
     ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
-    const message = denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a PRO membership');
+    const message = denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a Premium membership');
     ctx.fillText(`${indicatorName}: ${message}`, 70 * hpr, (120 + 16 * remote.noticeSlot) * vpr);
     ctx.restore();
 }

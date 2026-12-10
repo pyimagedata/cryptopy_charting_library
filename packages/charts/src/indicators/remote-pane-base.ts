@@ -316,7 +316,7 @@ export abstract class RemotePaneIndicator extends PanelIndicator {
 
     protected _applyDenied(info: IndicatorLegendInfo): IndicatorLegendInfo {
         if (this._denied !== null) {
-            info.error = this._denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a PRO membership');
+            info.error = this._denied === 401 ? t('Sign in to use this indicator') : t('This indicator requires a Premium membership');
         }
         return info;
     }

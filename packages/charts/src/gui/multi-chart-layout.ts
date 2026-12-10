@@ -31,6 +31,7 @@ import {
 } from './layouts/layout-catalog';
 import { LayoutMenu, LayoutSyncState } from './layouts/layout-menu';
 import { ensureSoftTheme } from './soft_theme';
+import { planDisplayName } from '../helpers/plan-names';
 
 /** Any catalog layout id (see `LAYOUT_CATALOG`) or a legacy id ('1x1' | '2x1' | '1x2' | '1x3' | '2x2' | 'single'). */
 export type MultiChartLayoutType = LayoutId | LegacyLayoutId;
@@ -687,7 +688,7 @@ export class MultiChartLayout {
         const count = getLayoutDef(id).count;
         const plan = requiredPlanFor(count, this._planLimits);
         this._lockedLayoutClicked.fire({ layout: id, count, requiredPlan: plan });
-        return plan ? t('This layout requires {plan} membership').replace('{plan}', plan) : t('This layout is admin only');
+        return plan ? t('This layout requires {plan} membership').replace('{plan}', planDisplayName(plan)) : t('This layout is admin only');
     }
 
     // --- maximize / fullscreen ---

@@ -528,7 +528,7 @@ export const SECTION_LABELS: Record<IndicatorSection, string> = {
     technical: 'Technical indicators',
     volume: 'Volume & profiles',
     pattern: 'Patterns',
-    custom: 'Premium',
+    custom: 'Custom',
 };
 
 export const CATEGORY_LABELS: Record<IndicatorCategoryId, string> = {
@@ -537,7 +537,7 @@ export const CATEGORY_LABELS: Record<IndicatorCategoryId, string> = {
     technical: 'Technical indicators',
     volume: 'Volume & profiles',
     pattern: 'Patterns',
-    backend: 'Premium',
+    backend: 'Custom',
 };
 
 export const CATEGORY_ORDER: IndicatorCategoryId[] = ['favorites', 'recent', 'technical', 'volume', 'pattern', 'backend'];

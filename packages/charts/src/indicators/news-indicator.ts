@@ -295,7 +295,7 @@ export class NewsIndicator extends OverlayIndicator {
 
     private _statusText(): string {
         if (this._denied === 401) return t('login required');
-        if (this._denied === 403) return t('premium required');
+        if (this._denied === 403) return t('membership required');
         const n = this._visibleCount();
         return `${n} (${t('visible range')})${this._truncated ? ' - ' + t('too many news items, narrow the filter') : ''}`;
     }

@@ -109,7 +109,7 @@ export class SpecialForcesIndicator extends OverlayIndicator {
     private _inFlightKey: string | null = null;
     private _lastDoneKey = '';
     private _lastDoneAt = 0;
-    // Backend giriş (401) ya da PRO üyelik (403) istedi: boş grafik yerine neden gösterilir.
+    // Backend giriş (401) ya da Premium üyelik (403) istedi: boş grafik yerine neden gösterilir.
     private _denied: 401 | 403 | null = null;
     private _deniedStatus: 401 | 403 | null = null;
     private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -226,7 +226,7 @@ export class SpecialForcesIndicator extends OverlayIndicator {
             return;
         }
         if (this._denied !== null) {
-            this._drawNotice(ctx, hpr, vpr, t(this._denied === 401 ? 'Sign in to use Special Forces' : 'Special Forces requires a PRO membership'));
+            this._drawNotice(ctx, hpr, vpr, t(this._denied === 401 ? 'Sign in to use Special Forces' : 'Special Forces requires a Premium membership'));
             return;
         }
         const hasAnything = this._boxes.length > 0 || this._bobbinZones.length > 0 || this._engulfZones.length > 0;
