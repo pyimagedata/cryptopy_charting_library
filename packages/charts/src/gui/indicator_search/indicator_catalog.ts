@@ -124,6 +124,15 @@ const BASE_INDICATORS: BaseIndicator[] = [
         i18n: true
     },
     {
+        id: 'bias-entry-zones',
+        name: 'Bias Entry Zones',
+        shortName: 'BEZ',
+        description: 'Limit entry zone for the first pullback after the trend bias flips. Zone box with mid and invalidation lines, B / S labels, win / loss marks, Max + labels, trend cloud, bias-coloured candles and an info panel.',
+        category: 'custom',
+        type: 'overlay',
+        i18n: true
+    },
+    {
         id: 'alphatrend',
         name: 'AlphaTrend',
         shortName: 'AT',

@@ -140,6 +140,8 @@ export {
     VisibleRangeVolumeProfileOptions,
     MostIndicator,
     MostOptions,
+    BiasEntryZonesIndicator,
+    BiasEntryZonesOptions,
     LiqHeatmapIndicator,
     LiqHeatmapOptions,
     LiqHeatmapProvider,

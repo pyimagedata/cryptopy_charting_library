@@ -65,6 +65,7 @@ export const TYPE_ID_TO_CATALOG_ID: Record<string, string> = {
     SessionVolumeProfile: 'session-volume-profile',
     VisibleRangeVolumeProfile: 'visible-range-volume-profile',
     Most: 'most',
+    BiasEntryZones: 'bias-entry-zones',
     SMTDivergence: 'smt-divergence',
     SpecialForces: 'special-forces',
 };

@@ -1,0 +1,455 @@
+//@version=6
+// Bias Entry Zones — trend yönü (bias) değiştikten sonraki ilk geri çekilme için limit giriş bölgesi.
+// "Lina Entry Zones" açıklamasındaki mantığa göre sıfırdan yazılmış bağımsız bir yorumdur;
+// eşik değerleri orijinal script ile aynı değildir, hepsi ayarlardan değiştirilebilir.
+indicator("Bias Entry Zones", "BEZ", overlay = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 500)
+
+// ───────────────────────── Ayarlar ─────────────────────────
+string gM = "Momentum / Bias"
+int   rsiLen   = input.int(14, "RSI uzunluğu", minval = 2, group = gM)
+int   emaLen   = input.int(9, "RSI EMA (hızlı)", minval = 1, group = gM)
+int   wmaLen   = input.int(45, "RSI WMA (yavaş)", minval = 1, group = gM)
+float strongUp = input.float(70, "Güçlü momentum – boğa (RSI ≥)", group = gM)
+float strongDn = input.float(30, "Güçlü momentum – ayı (RSI ≤)", group = gM)
+int   pivLen   = input.int(5, "Swing pivot uzunluğu", minval = 1, group = gM)
+
+string gZ = "Giriş bölgesi"
+float fibA     = input.float(0.50, "Bölge yakın kenar (retracement)", minval = 0.0, maxval = 1.0, step = 0.01, group = gZ)
+float fibB     = input.float(0.618, "Bölge uzak kenar (retracement)", minval = 0.0, maxval = 1.0, step = 0.01, group = gZ)
+float minDepth = input.float(0.236, "Onay için min. geri çekilme", minval = 0.0, maxval = 1.0, step = 0.01, group = gZ)
+int   maxPend  = input.int(30, "Dolmamış emir ömrü (bar)", minval = 1, group = gZ)
+int   maxTrack = input.int(200, "Sonuç penceresi (bar)", minval = 10, group = gZ)
+
+string gP = "Max kâr"
+bool  showMax = input.bool(true, "Max + göster", group = gP)
+float pipSize = input.float(0.1, "Altın pip değeri", minval = 0.00001, group = gP)
+float minShow = input.float(0.0, "Bunun altındaki Max + gizle (pip / %)", minval = 0.0, group = gP)
+
+string gC = "Trend bulutu"
+bool showCloud = input.bool(true, "Trend bulutunu göster", group = gC)
+int  c1Len     = input.int(50, "MA 1", minval = 1, group = gC)
+int  c2Len     = input.int(100, "MA 2", minval = 1, group = gC)
+int  c3Len     = input.int(200, "MA 3", minval = 1, group = gC)
+
+string gV = "Görünüm"
+bool colorBars = input.bool(true, "Mumları bias'a göre renklendir", group = gV)
+bool showPanel = input.bool(true, "Bilgi paneli", group = gV)
+
+color cBull = #26a69a
+color cBear = #ef5350
+color cNeu  = #9e9e9e
+
+float fA = math.min(fibA, fibB)
+float fB = math.max(fibA, fibB)
+
+// ───────────────────────── Momentum & yapı ─────────────────────────
+float r  = ta.rsi(close, rsiLen)
+float rE = ta.ema(r, emaLen)
+float rW = ta.wma(r, wmaLen)
+int regime = rE > rW and r > 50 ? 1 : rE < rW and r < 50 ? -1 : 0
+
+float ph = ta.pivothigh(high, pivLen, pivLen)
+float pv = ta.pivotlow(low, pivLen, pivLen)
+var float swH = na
+var float swL = na
+if not na(ph)
+    swH := ph
+if not na(pv)
+    swL := pv
+
+bool isGold = str.contains(syminfo.ticker, "XAU") or str.contains(syminfo.ticker, "GOLD")
+
+// ───────────────────────── Yardımcılar ─────────────────────────
+f_fav(int d) => d == 1 ? high : low
+f_adv(int d) => d == 1 ? low : high
+f_dcol(int d) => d == 1 ? cBull : cBear
+
+f_zone(float o, float e) =>
+    float rng = e - o
+    [e - fA * rng, e - fB * rng]
+
+f_profVal(float p, float e) =>
+    isGold ? p / pipSize : p / e * 100
+
+f_profTxt(float p, float e) =>
+    isGold ? str.tostring(p / pipSize, "#.0") + " pip" : str.tostring(p / e * 100, "#.00") + "%"
+
+f_close(box b, line m, line iv, color c) =>
+    if not na(b)
+        box.set_right(b, bar_index)
+        box.set_bgcolor(b, color.new(c, 88))
+        box.set_border_color(b, color.new(c, 55))
+        box.set_border_style(b, line.style_solid)
+    if not na(m)
+        line.set_x2(m, bar_index)
+    if not na(iv)
+        line.set_x2(iv, bar_index)
+
+f_mark(string t, float y, color c) =>
+    label.new(bar_index, y, t, style = label.style_none, textcolor = c, size = size.large)
+
+// ───────────────────────── Durum değişkenleri ─────────────────────────
+var int   bias    = 0
+var float bExt    = na
+var int   bExtBar = na
+var float bOpp    = na
+var int   bOppBar = na
+var float bOppRsi = na
+var float prot    = na
+
+// Bölge durumu: 0 momentum bekleniyor, 1 oluşuyor, 2 hazır (kilitli), 3 onaylı-dolmadı, 4 işlemde, 5 kapalı, 6 başarılı-takip
+var int   zDir    = 0
+var int   zs      = 5
+var float zOrg    = na
+var int   zOrgBar = na
+var float zExt    = na
+var int   zExtBar = na
+var float zNear   = na
+var float zFar    = na
+var float zMid    = na
+var float rExt    = na
+var int   rBar    = na
+var bool  zFilled = false
+var bool  zStar   = false
+var int   fillBar = na
+var int   pend    = 0
+var float entry   = na
+var float mfe     = na
+var int   mfeBar  = na
+var int   tStart  = na
+var box   zBox    = na
+var line  midLn   = na
+var line  invLn   = na
+var label bsLbl   = na
+var label mfeLbl  = na
+
+var int    wins    = 0
+var int    losses  = 0
+var string lastRes = "—"
+var string lastMax = "—"
+
+bool zoneReady  = false
+bool zoneFilled = false
+bool zoneConf   = false
+bool zoneWin    = false
+bool zoneLoss   = false
+
+// ───────────────────────── 1) Bias uçlarını takip et ─────────────────────────
+if bias != 0
+    float fv = f_fav(bias)
+    float av = f_adv(bias)
+    if (fv - bExt) * bias > 0
+        bExt    := fv
+        bExtBar := bar_index
+        bOpp    := av
+        bOppBar := bar_index
+        bOppRsi := r
+        prot    := bias == 1 ? swL : swH
+    else
+        if (av - bOpp) * bias < 0
+            bOpp    := av
+            bOppBar := bar_index
+        if (r - bOppRsi) * bias < 0
+            bOppRsi := r
+
+// ───────────────────────── 2) Bias değişimi (yapı filtresi) ─────────────────────────
+bool accepted = false
+if bias == 0 and regime != 0
+    bias    := regime
+    bExt    := f_fav(regime)
+    bExtBar := bar_index
+    bOpp    := f_adv(regime)
+    bOppBar := bar_index
+    bOppRsi := r
+else if bias != 0 and regime == -bias
+    bool  zActive = zDir == bias and zs != 5
+    float lvl     = zActive ? zOrg : prot
+    if na(lvl) or (close - lvl) * (-bias) > 0
+        accepted := true
+
+if accepted
+    int nd = -bias
+    if zs == 4 or (zs == 2 and zFilled)
+        losses   += 1
+        lastRes  := "✕ " + (zDir == 1 ? "Buy" : "Sell") + " (ters bias)"
+        zoneLoss := true
+        f_mark("✕", zDir == 1 ? low : high, cBear)
+        f_close(zBox, midLn, invLn, cBear)
+    else if zs != 5 and zs != 6
+        f_close(zBox, midLn, invLn, cNeu)
+    zDir    := nd
+    zOrg    := bExt
+    zOrgBar := bExtBar
+    zExt    := bOpp
+    zExtBar := bOppBar
+    bool strong0 = nd == 1 ? bOppRsi >= strongUp : bOppRsi <= strongDn
+    zs      := strong0 ? 1 : 0
+    zNear   := na
+    zFar    := na
+    zMid    := na
+    rExt    := na
+    rBar    := na
+    zFilled := false
+    zStar   := false
+    fillBar := na
+    pend    := 0
+    entry   := na
+    mfe     := na
+    mfeBar  := na
+    tStart  := na
+    zBox    := na
+    midLn   := na
+    invLn   := na
+    bsLbl   := na
+    mfeLbl  := na
+    bias    := nd
+    bExt    := zExt
+    bExtBar := zExtBar
+    bOpp    := f_adv(nd)
+    bOppBar := bar_index
+    bOppRsi := r
+    prot    := nd == 1 ? swL : swH
+
+// ───────────────────────── 3) Bölge yaşam döngüsü ─────────────────────────
+if zDir != 0 and zs != 5
+    int   d          = zDir
+    float fv         = f_fav(d)
+    float av         = f_adv(d)
+    bool  momAgainst = d == 1 ? r < rE : r > rE
+    bool  isStrong   = d == 1 ? r >= strongUp : r <= strongDn
+
+    if zs == 0 or zs == 1
+        if (fv - zExt) * d > 0
+            zExt    := fv
+            zExtBar := bar_index
+        if zs == 0 and isStrong
+            zs := 1
+        if zs == 1
+            [n, f] = f_zone(zOrg, zExt)
+            zNear := n
+            zFar  := f
+            zMid  := (n + f) / 2
+            if momAgainst
+                zs        := 2
+                rExt      := av
+                rBar      := bar_index
+                zoneReady := true
+
+    else if zs == 2
+        if not zFilled and (fv - zExt) * d > 0
+            zExt    := fv
+            zExtBar := bar_index
+            [n, f] = f_zone(zOrg, zExt)
+            zNear := n
+            zFar  := f
+            zMid  := (n + f) / 2
+            rExt  := av
+            rBar  := bar_index
+            if not momAgainst
+                zs := 1
+        else
+            if (av - rExt) * d < 0
+                rExt := av
+                rBar := bar_index
+            if not zFilled and (av - zNear) * d <= 0
+                zFilled    := true
+                fillBar    := bar_index
+                zoneFilled := true
+                zStar      := (av - zMid) * d <= 0
+                entry      := zStar ? zMid : zNear
+                mfe        := entry
+                mfeBar     := bar_index
+            else if zFilled
+                if not zStar and (av - zMid) * d <= 0
+                    zStar  := true
+                    entry  := zMid
+                    mfe    := zMid
+                    mfeBar := bar_index
+                else if (fv - mfe) * d > 0
+                    mfe    := fv
+                    mfeBar := bar_index
+
+            if (av - zOrg) * d <= 0
+                losses   += 1
+                lastRes  := "✕ " + (d == 1 ? "Buy" : "Sell")
+                zoneLoss := true
+                f_mark("✕", d == 1 ? low : high, cBear)
+                f_close(zBox, midLn, invLn, cBear)
+                zs := 5
+            else if not momAgainst
+                float depth = zExt != zOrg ? (zExt - rExt) / (zExt - zOrg) : 0.0
+                if depth < minDepth
+                    zs := 1
+                else
+                    zoneConf := true
+                    color dc = f_dcol(d)
+                    bsLbl := label.new(rBar, rExt, d == 1 ? "B" : "S", style = d == 1 ? label.style_label_up : label.style_label_down, color = zFilled ? dc : color.new(dc, 85), textcolor = zFilled ? color.white : dc, size = size.small)
+                    if zFilled
+                        zs     := 4
+                        tStart := fillBar
+                    else
+                        zs   := 3
+                        pend := 0
+
+    else if zs == 3
+        pend += 1
+        if (av - rExt) * d < 0
+            rExt := av
+        if (av - zNear) * d <= 0
+            zFilled    := true
+            fillBar    := bar_index
+            zoneFilled := true
+            zStar      := (av - zMid) * d <= 0
+            entry      := zStar ? zMid : zNear
+            mfe        := entry
+            mfeBar     := bar_index
+            tStart     := bar_index
+            label.set_xy(bsLbl, bar_index, av)
+            label.set_color(bsLbl, f_dcol(d))
+            label.set_textcolor(bsLbl, color.white)
+            zs := 4
+        else if pend > maxPend
+            f_close(zBox, midLn, invLn, cNeu)
+            lastRes := "İptal (dolmadı)"
+            zs := 5
+
+    if zs == 4 or zs == 6
+        if zs == 4 and (av - rExt) * d < 0
+            rExt := av
+        if bar_index != fillBar
+            if zs == 4 and not zStar and (av - zMid) * d <= 0
+                zStar  := true
+                entry  := zMid
+                mfe    := zMid
+                mfeBar := bar_index
+            else if (fv - mfe) * d > 0
+                mfe    := fv
+                mfeBar := bar_index
+        bool lose = (av - zOrg) * d <= 0 or bar_index - tStart >= maxTrack
+        if zs == 4
+            float tgt0 = rExt + 0.5 * (zExt - rExt)
+            float tgt  = (tgt0 - entry) * d < 0 ? entry : tgt0
+            bool  win  = bar_index > fillBar and ((fv - tgt) * d >= 0 or (isStrong and (close - entry) * d > 0))
+            if lose
+                losses   += 1
+                lastRes  := "✕ " + (d == 1 ? "Buy" : "Sell")
+                zoneLoss := true
+                f_mark("✕", d == 1 ? low : high, cBear)
+                f_close(zBox, midLn, invLn, cBear)
+                zs := 5
+            else if win
+                wins    += 1
+                lastRes := "✓ " + (d == 1 ? "Buy" : "Sell")
+                zoneWin := true
+                f_mark("✓", d == 1 ? high : low, cBull)
+                f_close(zBox, midLn, invLn, cBull)
+                zs := 6
+        else if lose
+            zs := 5
+
+// ───────────────────────── 4) Max kâr etiketi ─────────────────────────
+if showMax and zFilled and not na(mfe) and not na(entry) and (zs == 2 or zs == 4 or zs == 6)
+    float p = (mfe - entry) * zDir
+    if p > 0 and f_profVal(p, entry) >= minShow
+        string t = "Max +" + f_profTxt(p, entry)
+        if na(mfeLbl)
+            mfeLbl := label.new(mfeBar, mfe, t, style = zDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(f_dcol(zDir), 75), textcolor = color.white, size = size.tiny)
+        else
+            label.set_xy(mfeLbl, mfeBar, mfe)
+            label.set_text(mfeLbl, t)
+        lastMax := t
+    else if not na(mfeLbl)
+        label.delete(mfeLbl)
+        mfeLbl := na
+
+// ───────────────────────── 5) Bölge çizimi ─────────────────────────
+if zDir != 0 and zs >= 1 and zs <= 4 and not na(zNear)
+    float top = math.max(zNear, zFar)
+    float bot = math.min(zNear, zFar)
+    color c   = f_dcol(zDir)
+    int   tr  = zs == 1 ? 90 : 75
+    if na(zBox)
+        zBox  := box.new(zExtBar, top, bar_index + 5, bot, border_color = color.new(c, 40), bgcolor = color.new(c, tr), border_style = line.style_dashed, text = "★", text_color = c, text_halign = text.align_right, text_size = size.small)
+        midLn := line.new(zExtBar, zMid, bar_index + 5, zMid, color = color.new(c, 30), style = line.style_dotted)
+        invLn := line.new(zOrgBar, zOrg, bar_index + 5, zOrg, color = color.new(cNeu, 20), style = line.style_dashed)
+    else
+        box.set_lefttop(zBox, zExtBar, top)
+        box.set_rightbottom(zBox, bar_index + 5, bot)
+        box.set_bgcolor(zBox, color.new(c, tr))
+        box.set_border_style(zBox, zs == 1 ? line.style_dashed : line.style_solid)
+        line.set_xy1(midLn, zExtBar, zMid)
+        line.set_xy2(midLn, bar_index + 5, zMid)
+        line.set_x2(invLn, bar_index + 5)
+
+// ───────────────────────── 6) Trend bulutu (sadece bağlam) ─────────────────────────
+float m1  = ta.ema(close, c1Len)
+float m2  = ta.ema(close, c2Len)
+float m3  = ta.ema(close, c3Len)
+float hiM = math.max(m1, m2, m3)
+float loM = math.min(m1, m2, m3)
+bool  cUp = close > hiM
+bool  cDn = close < loM
+float edge = cUp ? loM : cDn ? hiM : na
+
+pE  = plot(showCloud ? edge : na, "Bulut kenarı", color = cUp ? color.new(cBull, 20) : color.new(cBear, 20), style = plot.style_linebr)
+pE1 = plot(showCloud ? edge + (close - edge) / 3 : na, "", color = na, editable = false, style = plot.style_linebr)
+pE2 = plot(showCloud ? edge + (close - edge) * 2 / 3 : na, "", color = na, editable = false, style = plot.style_linebr)
+pE3 = plot(showCloud and not na(edge) ? close : na, "", color = na, editable = false, style = plot.style_linebr)
+fill(pE, pE1, color = cUp ? color.new(cBull, 70) : color.new(cBear, 70))
+fill(pE1, pE2, color = cUp ? color.new(cBull, 83) : color.new(cBear, 83))
+fill(pE2, pE3, color = cUp ? color.new(cBull, 93) : color.new(cBear, 93))
+bool cross = not cUp and not cDn
+pH = plot(showCloud and cross ? hiM : na, "", color = na, editable = false, style = plot.style_linebr)
+pL = plot(showCloud and cross ? loM : na, "", color = na, editable = false, style = plot.style_linebr)
+fill(pH, pL, color = color.new(cNeu, 82))
+
+barcolor(colorBars ? (bias == 1 ? cBull : bias == -1 ? cBear : cNeu) : na)
+
+// ───────────────────────── 7) Bilgi paneli ─────────────────────────
+f_row(table t, int i, string k, string v, color vc) =>
+    table.cell(t, 0, i, k, text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(t, 1, i, v, text_color = vc, text_size = size.small, text_halign = text.align_left)
+
+var table tb = table.new(position.top_right, 2, 6, bgcolor = color.new(#131722, 10), border_color = color.new(#363a45, 0), border_width = 1)
+if showPanel and barstate.islast
+    string sTxt = switch zs
+        0 => "Momentum bekleniyor"
+        1 => "Oluşuyor"
+        2 => "Hazır (limit)"
+        3 => "Onaylı – dolmadı"
+        4 => "İşlemde"
+        6 => "Başarılı – takip"
+        => "Yok"
+    bool   hasZone = zs >= 1 and zs <= 4 and not na(zNear)
+    string zTxt    = hasZone ? str.tostring(math.min(zNear, zFar), format.mintick) + " – " + str.tostring(math.max(zNear, zFar), format.mintick) + "  ★ " + str.tostring(zMid, format.mintick) : "—"
+    string iTxt    = zs != 5 and not na(zOrg) ? str.tostring(zOrg, format.mintick) : "—"
+    int    tot     = wins + losses
+    string stTxt   = str.tostring(wins) + " ✓ / " + str.tostring(losses) + " ✕" + (tot > 0 ? "  (" + str.tostring(wins * 100.0 / tot, "#.0") + "%)" : "")
+    f_row(tb, 0, "Bias", bias == 1 ? "Boğa" : bias == -1 ? "Ayı" : "Nötr", bias == 1 ? cBull : bias == -1 ? cBear : cNeu)
+    f_row(tb, 1, "Bölge", sTxt, color.white)
+    f_row(tb, 2, "Aralık", zTxt, color.white)
+    f_row(tb, 3, "Geçersizlik", iTxt, color.white)
+    f_row(tb, 4, "Son işlem", lastRes + "  " + lastMax, color.white)
+    f_row(tb, 5, "İstatistik", stTxt, color.white)
+
+// ───────────────────────── 8) Alarmlar ─────────────────────────
+string msg = ""
+if accepted
+    msg += "Bias → " + (bias == 1 ? "Boğa" : "Ayı") + ". "
+if zoneReady
+    msg += "Bölge hazır: limit ★ " + str.tostring(zMid, format.mintick) + ", geçersizlik " + str.tostring(zOrg, format.mintick) + ". "
+if zoneFilled
+    msg += "Bölgeye değdi. "
+if zoneConf
+    msg += (zDir == 1 ? "B (buy)" : "S (sell)") + " onaylandı" + (zFilled ? "" : " – bölge henüz dolmadı") + ". "
+if zoneWin
+    msg += "✓ Başarılı. "
+if zoneLoss
+    msg += "✕ Başarısız. "
+if msg != ""
+    alert(syminfo.ticker + " " + timeframe.period + ": " + msg, alert.freq_once_per_bar_close)
+
+alertcondition(zoneConf and zDir == 1, "Buy onayı", "Bias Entry Zones: B onaylandı")
+alertcondition(zoneConf and zDir == -1, "Sell onayı", "Bias Entry Zones: S onaylandı")
+alertcondition(zoneReady, "Bölge hazır", "Bias Entry Zones: limit bölgesi kilitlendi")
+alertcondition(zoneFilled, "Bölgeye değdi", "Bias Entry Zones: bölge doldu")
