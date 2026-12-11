@@ -159,6 +159,7 @@ export {
     getEvoScriptRunner,
     evoScriptEvents,
 } from './indicators';
+export { sanitizeStrategyOverrides as sanitizeEvoStrategyOverrides } from './indicators/evo-script-core';
 export type { EvoScriptRunner, EvoRunRequest, EvoScriptState, EvoScriptSettings, EvoScriptError, EvoInputDef, EvoOutput } from './indicators';
 
 

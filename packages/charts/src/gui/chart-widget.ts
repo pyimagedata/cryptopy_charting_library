@@ -35,7 +35,7 @@ import { ToolbarWidget, ChartType } from './toolbar';
 import { SymbolSearch, SymbolInfo } from './symbol_search';
 import { IndicatorType, IndicatorPaneWidget, PanelIndicator, IndicatorManager, Indicator, RSIIndicator, EMAIndicator, SMAIndicator, BBIndicator, MACDIndicator, StochIndicator, ParabolicSARIndicator, SuperTrendIndicator, AlphaTrendIndicator, IchimokuIndicator, FixedRangeVolumeProfileIndicator, ZigZagTrendlineIndicator, TrendlineBreakoutIndicator, VolumeIndicator, HMAIndicator, StochRSIIndicator, HalfTrendIndicator, TdojiOscillatorIndicator, ThunderbirdxIndicator, TdojiSRIndicator, TdojiMomIndicator, ZigZagIndicator, ABCDPatternIndicator, HarmonicPatternIndicator, ChartPatternsIndicator, DeMarkPivotIndicator, SMCIndicator, SpecialForcesIndicator, OverlayIndicator, BobbinIndicator, FVGIndicator, FvgInversionIndicator, EqHLIndicatorV2, NewsIndicator, LiqHeatmapIndicator, LiquidationsIndicator, FundingRateIndicator, OpenInterestIndicator, LongShortRatioIndicator, JudasSwingIndicator, SMTDivergenceIndicator, SessionsIndicator, PrevLevelsIndicator, AdrLevelsIndicator, PivotPointsIndicator, AutoFibIndicator, CandlestickPatternsIndicator, DivergenceIndicator, SessionVolumeProfileIndicator, VisibleRangeVolumeProfileIndicator, MostIndicator, BiasEntryZonesIndicator } from '../indicators';
 import { EvoScriptOverlayIndicator, EvoScriptPanelIndicator, isEvoScriptIndicator } from '../indicators/evo-script-indicator';
-import { EvoScriptState, EvoScriptSettings, evoScriptEvents } from '../indicators/evo-script-core';
+import { EvoScriptState, EvoScriptSettings, evoScriptEvents, EvoRunRequest } from '../indicators/evo-script-core';
 import { IndicatorSearchModal, IndicatorAccess, isIndicatorAllowed, getIndicatorAccess, setIndicatorAccess, subscribeIndicatorAccess } from './indicator_search';
 import { IndicatorSettingsModal, applySavedDefaults, withCommonSettings, safeLocalStorage } from './indicator_settings';
 import { DrawingToolbarWidget } from './drawing_toolbar';
@@ -5025,6 +5025,36 @@ export class ChartWidget implements Disposable {
         return this._evoInd(id)?.getEvoState() ?? null;
     }
 
+    /**
+     * Snapshot of the run request for a script (batch / optimizer use). Pure: the runner is not called and no script state changes.
+     * key 'batch:'+id (never coalesced with the chart's own runs), realtime {forming} only (no varip).
+     * Null for an unknown id or when the script has no data / source yet.
+     */
+    getEvoScriptRunRequest(id: string, patch?: { inputs?: Record<string, unknown>; strategyOverrides?: Record<string, unknown> }): (EvoRunRequest & { snapshot: { len: number; firstTime: number; lastTime: number } }) | null {
+        const ind = this._evoInd(id);
+        if (!ind) return null;
+        const req = ind.core.buildRunRequest(patch);
+        if (!req) return null;
+        const t = req.bars.time;
+        const len = t.length;
+        if (len === 0) return null;
+        return { ...req, key: 'batch:' + id, snapshot: { len, firstTime: t[0], lastTime: t[len - 1] } };
+    }
+
+    private _historyLoading = false;
+    /**
+     * The host is still loading older history for this chart (staged load: first page shown, rest prepended).
+     * While true, Evo strategy runs wait (a result for the provisional first page would be published and replaced);
+     * indicators are unaffected. Waiting runs start when it turns false, or after a 15 s fallback.
+     */
+    setHistoryLoading(loading: boolean): void {
+        const v = !!loading;
+        if (v === this._historyLoading) return;
+        this._historyLoading = v;
+        if (v) return;
+        for (const ind of this._indicatorManager.allIndicators) if (isEvoScriptIndicator(ind)) ind.core.notifyHoldReleased();
+    }
+
     getEvoScripts(): EvoScriptState[] {
         const out: EvoScriptState[] = [];
         for (const ind of this._indicatorManager.allIndicators) if (isEvoScriptIndicator(ind)) out.push(ind.getEvoState());
@@ -5059,6 +5089,7 @@ export class ChartWidget implements Disposable {
                 const l = this._model.options.layout;
                 return l && l.backgroundColor && l.textColor ? { bg: String(l.backgroundColor), fg: String(l.textColor) } : null;
             };
+            indicator.core.runHold = () => this._historyLoading;
             indicator.core.onPersist = () => this._chartStateManager?.requestSave();
             indicator.core.alertContext = () => ({ symbol: this.alertSymbolId(), replay: this._replay.active });
             startScriptAlerts();

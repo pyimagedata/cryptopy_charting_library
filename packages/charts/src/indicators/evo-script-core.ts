@@ -179,6 +179,8 @@ export interface EvoStrategySettings {
     pyramiding: number; commissionType: 'percent' | 'cash_per_contract' | 'cash_per_order'; commissionValue: number;
     slippage: number; processOrdersOnClose: boolean; closeEntriesRule: 'FIFO' | 'ANY';
     marginLong: number; marginShort: number; calcOnOrderFills: boolean; useBarMagnifier: boolean; fillOrders: string; riskFreeRate: number;
+    /** Pine calc_on_every_tick: false (default) = the strategy is evaluated on bar close / new bars only, not on forming-bar ticks */
+    calcOnEveryTick: boolean;
 }
 export interface EvoStrategyTrade {
     id: number; entryId: string; exitId: string; direction: 'long' | 'short'; qty: number;
@@ -307,6 +309,10 @@ export interface EvoScriptState {
     kind: 'indicator' | 'strategy';
     /** Strategy block of the last output (null for indicators / failed runs) */
     strategy: EvoStrategy | null;
+    /** True while `strategy` / meta are the PREVIOUS run's result, kept visible until the re-run for new data finishes (status stays 'running') */
+    stale: boolean;
+    /** Last close of the bars the current output was computed for (null without output); lets callers detect forming-bar drift */
+    runLastClose: number | null;
     /** Persisted strategy() overrides */
     strategyOverrides: Record<string, unknown>;
 }
@@ -460,6 +466,7 @@ function normStrategySettings(s: any): EvoStrategySettings {
     o.useBarMagnifier = s?.useBarMagnifier === true;
     o.fillOrders = capStr(s?.fillOrders, 20) || 'standard';
     o.riskFreeRate = fin(s?.riskFreeRate, 0);
+    o.calcOnEveryTick = s?.calcOnEveryTick === true;
     return o;
 }
 
@@ -864,6 +871,11 @@ const BAR_DEBOUNCE_MS = 250;
 const SETTINGS_DEBOUNCE_MS = 120;
 /** Forming-bar tick re-runs: at most one per max(TICK_MIN_INTERVAL_MS, TICK_COST_FACTOR * lastRunMs); none when a run is slower than TICK_MAX_RUN_MS */
 const TICK_MIN_INTERVAL_MS = 1000;
+/** Max time a strategy run waits for the host's history load (runHold) */
+const STRATEGY_HOLD_MAX_MS = 15000;
+/** Grace after a bar's end before the final closed-bar run of a bar-close strategy */
+const BAR_CLOSE_GRACE_MS = 1500;
+const STRATEGY_SRC_RE = /(^|[^\w.])strategy\s*\(/;
 const TICK_COST_FACTOR = 3;
 const TICK_MAX_RUN_MS = 1500;
 
@@ -915,6 +927,64 @@ export class EvoScriptCore {
     private _ranOnce = false;
     /** Sticky: the last successful run was a strategy; survives output invalidation (symbol change, history prepend) and run errors */
     private _isStrategy = false;
+    /** Previous strategy output kept (not drawn) while a re-run for new data is owed; cleared by the next result / error */
+    private _stale: EvoOutput | null = null;
+    /**
+     * Host hold: true while strategy runs must wait (the chart is still loading older history, so a result for the
+     * provisional first page would be published and then replaced). Indicators ignore it. Forced open after STRATEGY_HOLD_MAX_MS.
+     */
+    runHold: (() => boolean) | null = null;
+    private _closeTimer: ReturnType<typeof setTimeout> | null = null;
+    /** One run when the forming bar's end passes without a new bar (Friday close, daily break) so its final close is evaluated */
+    private _armCloseTimer(bars: readonly BarData[]): void {
+        if (this._closeTimer !== null) { clearTimeout(this._closeTimer); this._closeTimer = null; }
+        const st = this.output?.strategy;
+        const n = bars.length;
+        if (!st || st.settings.calcOnEveryTick === true || n === 0 || !this._isForming(bars)) return;
+        const dur = this._barDurationMs(bars);
+        if (!dur) return;
+        const t = bars[n - 1].time;
+        const delay = (t > 1e11 ? t : t * 1000) + dur - Date.now() + BAR_CLOSE_GRACE_MS;
+        if (!(delay > 0) || delay > 2_000_000_000) return;
+        this._closeTimer = setTimeout(() => {
+            this._closeTimer = null;
+            if (this._destroyed) return;
+            const cur = this._bars;
+            if (cur.length === 0 || cur[cur.length - 1].time !== t || this._isForming(cur)) return; // a new bar arrived (its run covers it) or clock skew
+            this.schedule(0);
+        }, delay);
+    }
+    private _holdSince = 0;
+    private _holdWaiting = false;
+    /** The hold timed out once: stay open until the host's flag goes false (no re-hold every 15 s) */
+    private _holdExpired = false;
+    private _holdTimer: ReturnType<typeof setTimeout> | null = null;
+    private _holdsRuns(): boolean {
+        if (!this.runHold) return false;
+        if (!(this._isStrategy || (!this._ranOnce && STRATEGY_SRC_RE.test(this.settings.source)))) return false;
+        let hold = false;
+        try { hold = this.runHold(); } catch { hold = false; }
+        if (!hold) { this._holdSince = 0; this._holdExpired = false; return false; }
+        if (this._holdExpired) return false;
+        const now = Date.now();
+        if (this._holdSince === 0) this._holdSince = now;
+        if (now - this._holdSince >= STRATEGY_HOLD_MAX_MS) { this._holdSince = 0; this._holdExpired = true; return false; } // fallback: a failed older-history load must not block forever
+        if (this._holdTimer === null) this._holdTimer = setTimeout(() => { this._holdTimer = null; this._releaseHold(); }, STRATEGY_HOLD_MAX_MS - (now - this._holdSince) + 20);
+        this._holdWaiting = true;
+        return true;
+    }
+    private _releaseHold(): void {
+        if (this._destroyed || !this._holdWaiting) return;
+        this._holdWaiting = false;
+        this.schedule(0);
+    }
+    /** The host's hold ended (older history arrived or loading finished): start the deferred strategy run */
+    notifyHoldReleased(): void {
+        if (this._holdTimer !== null) { clearTimeout(this._holdTimer); this._holdTimer = null; }
+        this._holdSince = 0;
+        this._holdExpired = false;
+        this._releaseHold();
+    }
     private _hiddenSkip(): boolean {
         return this.isShown !== null && !this.isShown() && !this.keepsRunningHidden();
     }
@@ -994,14 +1064,18 @@ export class EvoScriptCore {
     get chartTimeframe(): string { return this._ctx?.timeframe ?? ''; }
 
     state(displayName: string): EvoScriptState {
+        // a strategy whose output was invalidated (history prepend, symbol change) keeps exposing its previous result until the re-run lands
+        const o = this.output ?? this._stale;
         return {
             id: this.id, name: displayName, source: this.settings.source, lang: this.settings.lang,
             inputs: { ...this.settings.inputs }, status: this.status, error: this.error,
-            overlay: this.settings.overlay, inputDefs: this.output?.inputs ?? [],
-            warnings: this.output?.warnings ?? [], meta: this.output?.meta ?? null, ms: this.ms,
+            overlay: this.settings.overlay, inputDefs: o?.inputs ?? [],
+            warnings: o?.warnings ?? [], meta: o?.meta ?? null, ms: this.ms,
             runCount: this.runCount, lastBars: this.lastBars, lastRunMs: this.lastRunMs,
             logs: this.logRows(false), alertEvents: this.logRows(true), timezone: this.timezone(),
-            kind: this.output?.strategy ? 'strategy' : 'indicator', strategy: this.output?.strategy ?? null,
+            kind: o?.strategy || this._isStrategy ? 'strategy' : 'indicator', strategy: o?.strategy ?? null,
+            stale: this.output === null && this._stale !== null,
+            runLastClose: this.output && this.runInfo ? this.runInfo.lastClose : null,
             strategyOverrides: { ...(this.settings.strategyOverrides ?? {}) },
         };
     }
@@ -1065,7 +1139,7 @@ export class EvoScriptCore {
             this._sig = '';
         }
         if (n === 0) {
-            if (this._sig !== '') { this._sig = ''; this._invalidateOutput(); }
+            if (this._sig !== '') { this._sig = ''; this._invalidateOutput(false); }
             return;
         }
         const first = bars[0].time;
@@ -1128,6 +1202,9 @@ export class EvoScriptCore {
     private _onTick(bars: readonly BarData[]): void {
         if (this._destroyed || this.output === null || !this.settings.source.trim()) return;
         if (this._hiddenSkip()) return;
+        // Pine default: a strategy is evaluated on bar close only; forming-bar ticks re-run it only with calc_on_every_tick=true
+        const st = this.output.strategy;
+        if (st && st.settings.calcOnEveryTick !== true) return;
         if (this._timer !== null) return; // a regular run is already scheduled and will see the latest bars
         if (EvoScriptCore._barKey(bars) === this._tickKey) return; // nothing changed since the last run
         if (this.lastRunMs !== null && this.lastRunMs > TICK_MAX_RUN_MS) return; // slow script: new bars only
@@ -1145,12 +1222,16 @@ export class EvoScriptCore {
 
     get busy(): boolean { return (this.status === 'running' && !this._quiet) || this._timer !== null; }
 
-    private _invalidateOutput(): void {
+    private _invalidateOutput(keepStale = true): void {
         this._seq++; // drop in-flight result
+        // a strategy keeps its previous result visible as "updating" (status 'running', stale) until the re-run finishes;
+        // the chart itself never draws it (output is null)
+        if (!keepStale) this._stale = null;
+        else if (this.output?.strategy) this._stale = this.output;
         this.output = null;
         this.runLen = 0;
         this.runInfo = null;
-        if (this.status !== 'error') this.status = 'idle';
+        if (this.status !== 'error') this.status = this._stale ? 'running' : 'idle';
         this._emit();
     }
 
@@ -1158,7 +1239,10 @@ export class EvoScriptCore {
 
     update(patch: Partial<EvoScriptSettings> & { replaceInputs?: boolean }, delayMs = 0): void {
         const s = this.settings;
-        if (patch.source !== undefined) s.source = String(patch.source);
+        if (patch.source !== undefined) {
+            s.source = String(patch.source);
+            if (!STRATEGY_SRC_RE.test(s.source)) { this._isStrategy = false; this._stale = null; } // no longer a strategy: drop the sticky flag
+        }
         if (patch.lang !== undefined) s.lang = patch.lang;
         if (patch.name !== undefined) s.name = String(patch.name);
         if (patch.inputs !== undefined) s.inputs = patch.replaceInputs ? { ...patch.inputs } : { ...s.inputs, ...patch.inputs };
@@ -1221,6 +1305,7 @@ export class EvoScriptCore {
         this._timer = setTimeout(() => {
             this._timer = null;
             if (this._hiddenSkip()) { this._defer(); return; }
+            if (this._holdsRuns()) return; // released by notifyHoldReleased / the hold timeout
             this._quiet = false;
             void this._run();
         }, delayMs);
@@ -1252,9 +1337,37 @@ export class EvoScriptCore {
         }
     }
 
+    /**
+     * Pure snapshot of the request a run would send (no state, status, event or output change; the runner is not called).
+     * `patch` merges over the current inputs / strategy overrides (overrides are re-sanitized). Null without bars or source.
+     * Never carries `varip`.
+     */
+    buildRunRequest(patch?: { inputs?: Record<string, unknown>; strategyOverrides?: Record<string, unknown> }): EvoRunRequest | null {
+        const bars = this._bars;
+        if (bars.length === 0 || !this.settings.source.trim()) return null;
+        const so = patch?.strategyOverrides !== undefined
+            ? sanitizeStrategyOverrides({ ...this.settings.strategyOverrides, ...patch.strategyOverrides })
+            : this.settings.strategyOverrides;
+        return {
+            source: this.settings.source, lang: this.settings.lang, key: this._runKeyId,
+            inputs: { ...this.settings.inputs, ...(patch?.inputs ?? {}) }, bars: toColumns(bars),
+            chart: this._ctx ? {
+                symbol: this._ctx.symbol, exchange: this._ctx.exchange ?? '', timeframe: this._ctx.timeframe,
+                tickerid: this._ctx.exchange ? `${this._ctx.exchange}:${this._ctx.symbol}` : this._ctx.symbol,
+            } : null,
+            realtime: { forming: this._isForming(bars) },
+            ...this._chartColorsField(),
+            ...(so && Object.keys(so).length > 0 ? { strategyOverrides: { ...so } } : {}),
+        };
+    }
+
     private async _runOnce(): Promise<void> {
         const bars = this._bars;
-        if (bars.length === 0 || !this.settings.source.trim()) return;
+        if (bars.length === 0 || !this.settings.source.trim()) {
+            // nothing to run: an owed re-run is void, so the previous strategy result must not stay "updating" forever
+            if (this._stale) { this._stale = null; if (this.status === 'running') this.status = 'idle'; this._emit(); }
+            return;
+        }
         if (!_runner) { this._pendingRunner = true; return; }
         const seq = ++this._seq;
         const barsLen = bars.length;
@@ -1271,19 +1384,10 @@ export class EvoScriptCore {
         const t0 = Date.now();
         this._lastRunStart = t0;
         let res: any;
-        const so = this.settings.strategyOverrides;
+        const req = this.buildRunRequest()!;
+        if (varip !== undefined) req.realtime = { forming, varip };
         try {
-            res = await _runner({
-                source: this.settings.source, lang: this.settings.lang, key: this._runKeyId,
-                inputs: { ...this.settings.inputs }, bars: toColumns(bars),
-                chart: this._ctx ? {
-                    symbol: this._ctx.symbol, exchange: this._ctx.exchange ?? '', timeframe: this._ctx.timeframe,
-                    tickerid: this._ctx.exchange ? `${this._ctx.exchange}:${this._ctx.symbol}` : this._ctx.symbol,
-                } : null,
-                realtime: varip !== undefined ? { forming, varip } : { forming },
-                ...this._chartColorsField(),
-                ...(so && Object.keys(so).length > 0 ? { strategyOverrides: { ...so } } : {}),
-            });
+            res = await _runner(req);
         } catch (e) {
             res = { error: { message: e instanceof Error ? e.message : String(e) } };
         }
@@ -1297,7 +1401,7 @@ export class EvoScriptCore {
         const cancelled = res && typeof res === 'object' && (res.superseded === true || (res.error && (res.error.kind === 'superseded' || /superseded by a newer run/i.test(String(res.error.message ?? res.error)))));
         if (cancelled) {
             // a cancelled run is not a run: counters stay, the previous output stays; retry a few times, then rely on the next schedule()
-            this.status = this.output ? 'ok' : 'idle';
+            this.status = this.output ? 'ok' : (this._stale ? 'running' : 'idle');
             this._emit();
             if (this._supersededTries < 5) { this._supersededTries++; setTimeout(() => { if (!this._destroyed) this.schedule(0); }, 150 * this._supersededTries); }
             return;
@@ -1311,7 +1415,7 @@ export class EvoScriptCore {
         const notReady = res && typeof res === 'object' && res.error && /engine not (loaded|ready)/i.test(String(res.error.message ?? res.error));
         if (notReady && this._notReadyTries < 40) {
             this._notReadyTries++;
-            this.status = 'idle';
+            this.status = this._stale ? 'running' : 'idle';
             this._emit();
             setTimeout(() => { if (!this._destroyed) this.schedule(0); }, 500);
             return;
@@ -1321,7 +1425,9 @@ export class EvoScriptCore {
         if (!res || typeof res !== 'object' || res.error) {
             this.status = 'error';
             this.error = normalizeError(res?.error ?? 'Runner returned no output');
+            if (!STRATEGY_SRC_RE.test(this.settings.source)) this._isStrategy = false;
             this.output = null;
+            this._stale = null;
             this.runLen = 0;
             this.runInfo = null;
             this._emit();
@@ -1333,11 +1439,13 @@ export class EvoScriptCore {
             this.status = 'error';
             this.error = { message: `Bad script output: ${e instanceof Error ? e.message : String(e)}` };
             this.output = null;
+            this._stale = null;
             this.runInfo = null;
             this._emit();
             return;
         }
         this._outKey = key;
+        this._stale = null;
         this._isStrategy = !!this.output.strategy;
         if (this._pruneStyles) {
             this._pruneStyles = false;
@@ -1353,6 +1461,7 @@ export class EvoScriptCore {
         this.runInfo = info;
         this._emit();
         try { evoScriptRunEvents.fire(this); } catch (e) { console.warn('evo-script run listener failed', e); }
+        this._armCloseTimer(bars);
         if (this.output.meta.overlay !== this.settings.overlay) {
             this.settings.overlay = this.output.meta.overlay;
             this.onSettings?.();
@@ -1390,6 +1499,10 @@ export class EvoScriptCore {
         this._timer = null;
         if (this._tickTimer !== null) clearTimeout(this._tickTimer);
         this._tickTimer = null;
+        if (this._holdTimer !== null) clearTimeout(this._holdTimer);
+        this._holdTimer = null;
+        if (this._closeTimer !== null) clearTimeout(this._closeTimer);
+        this._closeTimer = null;
         this.runInfo = null;
         _cores.delete(this);
         notifyEvoScriptCoresChanged();
