@@ -73,7 +73,7 @@ export class CandlestickPatternsIndicator extends OverlayIndicator {
         this._ctxKey = key;
         this._detector.reset();
         this._fp.forget();
-        if (this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
     }
 
@@ -122,7 +122,7 @@ export class CandlestickPatternsIndicator extends OverlayIndicator {
         Object.assign(this._cOptions, { [key]: value });
         Object.assign(this._options, { [key]: value });
         if ((key === 'trendPeriod' || key === 'useTrendFilter' || key.startsWith('pat_')) && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            this._recalc();
         }
         this._dataChanged.fire();
         return false;

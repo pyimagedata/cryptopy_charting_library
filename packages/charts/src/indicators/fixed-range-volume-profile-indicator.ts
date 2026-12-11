@@ -108,7 +108,7 @@ export class FixedRangeVolumeProfileIndicator extends OverlayIndicator {
         Object.assign(this._options, { [key]: normalizedValue });
 
         if (needsRecalc && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            this._recalc();
         }
 
         this._dataChanged.fire();

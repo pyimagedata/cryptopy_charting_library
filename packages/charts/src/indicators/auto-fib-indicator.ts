@@ -168,7 +168,7 @@ export class AutoFibIndicator extends OverlayIndicator {
         if (key === 'lookback') value = clampLookback(value);
         Object.assign(this._fibOptions, { [key]: value });
         Object.assign(this._options, { [key]: value });
-        if (key === 'lookback' && this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (key === 'lookback' && this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
         return false;
     }

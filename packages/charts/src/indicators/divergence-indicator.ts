@@ -178,7 +178,7 @@ export class DivergenceIndicator extends OverlayIndicator {
         const needsRecalc = ALGO_KEYS.has(key);
         if (needsRecalc) {
             this._engine.setConfig(this._config());
-            if (this._sourceData.length > 0) this.calculate(this._sourceData);
+            if (this._sourceData.length > 0) this._recalc();
         }
         this._visibleCount = -1;
         this._dataChanged.fire();

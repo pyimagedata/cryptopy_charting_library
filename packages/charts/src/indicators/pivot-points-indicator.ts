@@ -124,7 +124,7 @@ export class PivotPointsIndicator extends OverlayIndicator {
         this._timeframe = ctx.timeframe;
         this._grouper.reset();
         this._fp.forget();
-        if (this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
     }
 
@@ -180,7 +180,7 @@ export class PivotPointsIndicator extends OverlayIndicator {
         Object.assign(this._pivotOptions, { [key]: value });
         Object.assign(this._options, { [key]: value });
         if (key === 'pColor') (this._options as any).color = value;
-        if (RECALC_KEYS.has(key) && this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (RECALC_KEYS.has(key) && this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
         return false;
     }

@@ -403,7 +403,7 @@ export class IndicatorPaneWidget implements Disposable {
         if (this._crosshairX !== null && this._crosshairY !== null) {
             for (const ind of this._indicators) {
                 const f = (ind as any).getLabelTooltipAt;
-                if (typeof f !== 'function') continue;
+                if (typeof f !== 'function' || !ind.shown) continue;
                 text = f.call(ind, this._crosshairX, this._crosshairY);
                 if (text) break;
             }
@@ -741,7 +741,8 @@ export class IndicatorPaneWidget implements Disposable {
         this._priceAxisCtx.stroke();
 
         // Indicators with their own number format (Evo Script percent / volume / precision) label the scale themselves
-        this._priceScale.setValueFormatter((this._indicators[0] as any)?.getScaleFormatter?.() ?? null);
+        const lead = this._indicators.find((i) => i.shown) ?? null; // first drawn indicator leads the scale / tags
+        this._priceScale.setValueFormatter((lead as any)?.getScaleFormatter?.() ?? null);
 
         // Price labels
         const marks = this._priceScale.marks();
@@ -758,6 +759,7 @@ export class IndicatorPaneWidget implements Disposable {
         // Tags that would overlap are stacked vertically (the default last-value tag stays put).
         const tags: Array<{ y: number; text: string; color: string; last: boolean }> = [];
         for (const ind of this._indicators) {
+            if (!ind.shown) continue; // hidden: no tags, and no lazy compute
             const labels = typeof (ind as any).getAxisLabels === 'function' ? (ind as any).getAxisLabels() : [];
             for (const l of labels as Array<{ price: number; color: string; text?: string }>) {
                 const y = this._priceScale.priceToCoordinate(l.price);
@@ -765,8 +767,8 @@ export class IndicatorPaneWidget implements Disposable {
             }
         }
         // Indicators that list their own last-value tags (one per plot, own colour / format) replace the single default tag
-        const own = typeof (this._indicators[0] as any)?.getLastValueLabels === 'function'
-            ? (this._indicators[0] as any).getLastValueLabels() as Array<{ price: number; text: string; color: string }> : null;
+        const own = lead && typeof (lead as any).getLastValueLabels === 'function'
+            ? (lead as any).getLastValueLabels() as Array<{ price: number; text: string; color: string }> : null;
         if (own) {
             this._lastValueLabel = null;
             for (const l of own) {
@@ -774,7 +776,7 @@ export class IndicatorPaneWidget implements Disposable {
                 if (y >= 0 && y <= height) tags.push({ y, text: l.text, color: l.color, last: false });
             }
         } else {
-            this._updateLastValueLabel();
+            this._updateLastValueLabel(lead);
         }
         if (this._lastValueLabel) {
             tags.push({ y: this._priceScale.priceToCoordinate(this._lastValueLabel.price), text: this._lastValueLabel.text, color: this._lastValueLabel.color, last: true });
@@ -789,11 +791,9 @@ export class IndicatorPaneWidget implements Disposable {
         }
     }
 
-    private _updateLastValueLabel(): void {
+    private _updateLastValueLabel(indicator: PanelIndicator | null): void {
         this._lastValueLabel = null;
-        if (this._indicators.length === 0) return;
-
-        const indicator = this._indicators[0];
+        if (!indicator || !indicator.shown) return; // hidden: reading `data` would force a lazy compute
         const data = indicator.data;
         if (data.length === 0) return;
 

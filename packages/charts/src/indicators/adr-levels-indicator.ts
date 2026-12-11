@@ -91,7 +91,7 @@ export class AdrLevelsIndicator extends OverlayIndicator {
         }
         if (ctx.timeframe !== this._tf || keyChanged) {
             this._tf = ctx.timeframe;
-            this._rebuild();
+            this._recalc();
             this._dataChanged.fire();
         }
     }
@@ -144,7 +144,7 @@ export class AdrLevelsIndicator extends OverlayIndicator {
             value = normalizeLevelStyle(value);
         }
         (this._options as any)[key] = value;
-        this._rebuild();
+        this._recalc();
         this._dataChanged.fire();
         return false;
     }

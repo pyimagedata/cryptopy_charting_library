@@ -170,6 +170,25 @@ export abstract class Indicator {
         return !this.shown && this._lazyWhenHidden();
     }
 
+    /**
+     * Recompute from the stored source data, honouring the hidden skip (marks stale instead of computing).
+     * Subclass setSettingValue / setting handlers must use this instead of calling calculate() directly.
+     */
+    protected _recalc(): void {
+        if (this._sourceData.length === 0) return;
+        if (this._skipCalc()) {
+            this._calcStale = true;
+            return;
+        }
+        this._calcStale = false;
+        this.calculate(this._sourceData);
+    }
+
+    /** Subclass owes a recompute (e.g. a skipped Evo run): the next show / ensureCalculated() calls calculate() */
+    protected _markStale(): void {
+        this._calcStale = true;
+    }
+
     /** Runs the pending lazy calculate(); true when it ran. Never fires dataChanged. */
     private _runPending(): boolean {
         if (!this._calcStale || this._calcRunning) return false;

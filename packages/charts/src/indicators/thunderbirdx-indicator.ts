@@ -136,7 +136,7 @@ export class ThunderbirdxIndicator extends PanelIndicator {
         Object.assign(this._tbxOptions, { [key]: normalizedValue });
         Object.assign(this._options, { [key]: normalizedValue });
         // Renk ayarları yerelde yeniden uygulanır; hesap ayarı değişince calculate() yeniden istek atar.
-        if (!needsRecalc) this._rebuild();
+        if (!needsRecalc) this._recalc();
         this._dataChanged.fire();
         return needsRecalc;
     }

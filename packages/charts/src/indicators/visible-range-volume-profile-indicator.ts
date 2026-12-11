@@ -145,7 +145,7 @@ export class VisibleRangeVolumeProfileIndicator extends OverlayIndicator {
         Object.assign(this._visOptions, { [key]: v });
         Object.assign(this._options, { [key]: v });
         const needsRecalc = ALGO_KEYS.has(key);
-        if (needsRecalc) this._recomputeNow();
+        if (needsRecalc) { if (this.shown) this._recomputeNow(); else this._stale = true; } // hidden: the draw after show recomputes
         this._dataChanged.fire();
         return needsRecalc;
     }

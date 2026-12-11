@@ -211,7 +211,7 @@ export class DeMarkPivotIndicator extends OverlayIndicator {
             || key === 'useClassicPrevOpen'
             || key === 'obvDivider';
         if (needsRecalc && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            this._recalc();
         }
 
         this._dataChanged.fire();

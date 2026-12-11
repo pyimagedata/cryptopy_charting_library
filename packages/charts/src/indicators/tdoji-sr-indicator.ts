@@ -101,7 +101,7 @@ export class TdojiSRIndicator extends OverlayIndicator {
         ].includes(key);
 
         if (needsRecalc && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            this._recalc();
         }
 
         this._dataChanged.fire();

@@ -144,7 +144,7 @@ export class EqHLIndicatorV2 extends OverlayIndicator {
     setSettingValue(key: string, value: any): boolean {
         (this._eOptions as any)[key] = value;
         (this._options as any)[key] = value;
-        if (this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
         return true;
     }

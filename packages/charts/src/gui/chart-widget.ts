@@ -2161,7 +2161,7 @@ export class ChartWidget implements Disposable {
         this._paneWidget.setExtraOverlayDraw((scope, ts, ps, topInset) => {
             for (const ind of this._indicatorManager.panelIndicators) {
                 const f = (ind as any).drawForced;
-                if (typeof f === 'function') f.call(ind, scope.context, ts, ps, scope.horizontalPixelRatio, scope.verticalPixelRatio, scope.mediaSize.width, scope.mediaSize.height, topInset);
+                if (typeof f === 'function' && ind.shown) f.call(ind, scope.context, ts, ps, scope.horizontalPixelRatio, scope.verticalPixelRatio, scope.mediaSize.width, scope.mediaSize.height, topInset);
             }
         });
 

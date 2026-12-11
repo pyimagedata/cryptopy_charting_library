@@ -156,7 +156,7 @@ export class FVGIndicator extends OverlayIndicator {
   }
   setSettingValue(key: string, value: any): boolean {
     this.updateOptions({ [key]: value });
-    if (this._sourceData && this._sourceData.length > 0) this.calculate(this._sourceData);
+    if (this._sourceData && this._sourceData.length > 0) this._recalc();
     return true;
   }
   calculate(sourceData: BarData[]): void {

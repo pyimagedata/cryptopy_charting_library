@@ -106,7 +106,7 @@ export class HalfTrendIndicator extends OverlayIndicator {
     setSettingValue(key: string, value: any): boolean {
         const needsRecalc = this.updateOptions({ [key]: value } as Partial<HalfTrendIndicatorOptions>);
         if (needsRecalc && this._sourceData.length > 0) {
-            this.calculate(this._sourceData);
+            this._recalc();
         }
         return needsRecalc;
     }

@@ -142,7 +142,7 @@ export class MostIndicator extends OverlayIndicator {
         (this._options as any)[key] = normVal;
         const visualOnly = ['showSignals', 'showFill', 'showHud', 'exMovColor', 'mostColor', 'bullFillColor', 'bearFillColor', 'lineWidth', 'visible'];
         const needsRecalc = !visualOnly.includes(key);
-        if (needsRecalc && this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (needsRecalc && this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
         return needsRecalc;
     }

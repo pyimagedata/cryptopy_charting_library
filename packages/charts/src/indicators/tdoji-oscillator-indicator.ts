@@ -104,7 +104,7 @@ export class TdojiOscillatorIndicator extends PanelIndicator {
         Object.assign(this._tdojiOptions, { [key]: value });
         Object.assign(this._options, { [key]: value });
         // Renk değişince çizgi renkleri yeniden kurulur; hesap ayarı değişince calculate() yeniden istek atar.
-        if (!needsRecalc) this._rebuild();
+        if (!needsRecalc) this._recalc();
         this._dataChanged.fire();
         return needsRecalc;
     }

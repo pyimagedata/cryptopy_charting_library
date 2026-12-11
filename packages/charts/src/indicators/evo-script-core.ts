@@ -550,6 +550,14 @@ export function sanitizeStrategyOverrides(v: unknown): Record<string, unknown> {
     num0('commissionValue', 0, 1e12);
     num0('slippage', 0, 1e6, true);
     if (typeof src.processOrdersOnClose === 'boolean') o.processOrdersOnClose = src.processOrdersOnClose;
+    if (typeof src.calcOnOrderFills === 'boolean') o.calcOnOrderFills = src.calcOnOrderFills;
+    if (src.closeEntriesRule === 'FIFO' || src.closeEntriesRule === 'ANY') o.closeEntriesRule = src.closeEntriesRule;
+    num0('marginLong', 0, 100000);
+    num0('marginShort', 0, 100000);
+    num0('riskFreeRate', -100, 1000);
+    // the engine floors this one (sanitizeSettings int=true)
+    const fl = src.backtestFillLimitsAssumption;
+    if (typeof fl === 'number' && Number.isFinite(fl) && fl >= 0 && fl <= 1e6) o.backtestFillLimitsAssumption = Math.floor(fl);
     return o;
 }
 
@@ -882,9 +890,28 @@ export class EvoScriptCore {
     /** Fired when `hostsAlert` turns true: the indicator catches up on runs skipped while it was hidden */
     onHostsAlert: (() => void) | null = null;
     /** Hidden indicators normally skip script runs; alert hosts and strategies keep running */
+    /** Host indicator tells whether it is drawn (eye on and interval allowed); null = always treated as shown */
+    isShown: (() => boolean) | null = null;
+    /** A run was skipped while hidden: the host marks itself stale so showing it calls onData again */
+    onDeferred: (() => void) | null = null;
+    private _deferred = false;
+    /** A real result (ok or error) arrived at least once; "engine not ready" retries and cancelled runs do not count */
+    private _ranOnce = false;
+    /** Sticky: the last successful run was a strategy; survives output invalidation (symbol change, history prepend) and run errors */
+    private _isStrategy = false;
+    private _hiddenSkip(): boolean {
+        return this.isShown !== null && !this.isShown() && !this.keepsRunningHidden();
+    }
+    /** Remember that a run is owed; it is started by the next onData after the host is shown (or becomes an alert host) */
+    private _defer(): void {
+        this._deferred = true;
+        if (this._timer !== null) { clearTimeout(this._timer); this._timer = null; }
+        if (this._tickTimer !== null) { clearTimeout(this._tickTimer); this._tickTimer = null; }
+        this.onDeferred?.();
+    }
     keepsRunningHidden(): boolean {
         // the first run completes regardless of visibility: only then are strategy kind / meta.overlay known
-        return this.lastRunMs === null || this.hostsAlert || !!this.output?.strategy;
+        return !this._ranOnce || this.hostsAlert || this._isStrategy || !!this.output?.strategy;
     }
     /** Called after a successful run whose meta.overlay differs from `settings.overlay` */
     onKindMismatch: ((overlay: boolean) => void) | null = null;
@@ -1008,12 +1035,19 @@ export class EvoScriptCore {
         // unless the new bars turn out to be incompatible (see onData).
         this._sig = '';
         this._ctxChanged = true;
+        if (this._hiddenSkip()) this._defer();
     }
 
     /** Called from Indicator.calculate on every data push. */
     onData(bars: readonly BarData[]): void {
         this._bars = bars;
         const n = bars.length;
+        if (this._deferred && this._hiddenSkip()) this.onDeferred?.(); // a hidden read cleared the host's stale flag: owe the run again
+        if (this._deferred && !this._hiddenSkip()) {
+            // a run (input / settings / rerun) was skipped while hidden: force the normal "new data" path below
+            this._deferred = false;
+            this._sig = '';
+        }
         if (n === 0) {
             if (this._sig !== '') { this._sig = ''; this._invalidateOutput(); }
             return;
@@ -1077,6 +1111,7 @@ export class EvoScriptCore {
     /** Tick of the forming bar: throttled re-run (at most one per max(1000 ms, 3 x lastRunMs)); none when runs are slow */
     private _onTick(bars: readonly BarData[]): void {
         if (this._destroyed || this.output === null || !this.settings.source.trim()) return;
+        if (this._hiddenSkip()) return;
         if (this._timer !== null) return; // a regular run is already scheduled and will see the latest bars
         if (EvoScriptCore._barKey(bars) === this._tickKey) return; // nothing changed since the last run
         if (this.lastRunMs !== null && this.lastRunMs > TICK_MAX_RUN_MS) return; // slow script: new bars only
@@ -1086,6 +1121,7 @@ export class EvoScriptCore {
         const wait = Math.max(0, this._lastRunStart + interval - Date.now());
         this._tickTimer = setTimeout(() => {
             this._tickTimer = null;
+            if (this._hiddenSkip()) { this._defer(); return; }
             this._quiet = true;
             void this._run();
         }, wait);
@@ -1163,9 +1199,15 @@ export class EvoScriptCore {
 
     schedule(delayMs: number): void {
         if (this._destroyed) return;
+        if (this._hiddenSkip()) { this._defer(); return; }
         if (this._timer !== null) clearTimeout(this._timer);
         if (this._tickTimer !== null) { clearTimeout(this._tickTimer); this._tickTimer = null; }
-        this._timer = setTimeout(() => { this._timer = null; this._quiet = false; void this._run(); }, delayMs);
+        this._timer = setTimeout(() => {
+            this._timer = null;
+            if (this._hiddenSkip()) { this._defer(); return; }
+            this._quiet = false;
+            void this._run();
+        }, delayMs);
     }
 
     rerun(): void {
@@ -1259,6 +1301,7 @@ export class EvoScriptCore {
             return;
         }
         this._notReadyTries = 0;
+        this._ranOnce = true;
         if (!res || typeof res !== 'object' || res.error) {
             this.status = 'error';
             this.error = normalizeError(res?.error ?? 'Runner returned no output');
@@ -1279,6 +1322,7 @@ export class EvoScriptCore {
             return;
         }
         this._outKey = key;
+        this._isStrategy = !!this.output.strategy;
         if (this._pruneStyles) {
             this._pruneStyles = false;
             const cur = this.settings.styles ?? {};

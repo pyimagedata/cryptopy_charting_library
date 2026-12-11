@@ -121,7 +121,7 @@ export class SessionVolumeProfileIndicator extends OverlayIndicator {
         this._timeframe = ctx.timeframe;
         // New symbol: the old bars are about to be replaced; show nothing until calculate() brings the new ones.
         if (symChanged && hadSymbol) { this._dataChanged.fire(); return; }
-        if (this._sourceData.length > 0) this.calculate(this._sourceData);
+        if (this._sourceData.length > 0) this._recalc();
         this._dataChanged.fire();
     }
 
@@ -177,7 +177,7 @@ export class SessionVolumeProfileIndicator extends OverlayIndicator {
         const needsRecalc = ALGO_KEYS.has(key);
         if (needsRecalc) {
             this._cache.clear();
-            if (this._sourceData.length > 0) this.calculate(this._sourceData);
+            if (this._sourceData.length > 0) this._recalc();
         }
         this._dataChanged.fire();
         return needsRecalc;

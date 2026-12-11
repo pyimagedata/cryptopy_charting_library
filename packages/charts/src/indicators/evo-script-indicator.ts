@@ -105,6 +105,8 @@ class EvoImpl {
         core.onChange = () => this.onCoreChange();
         core.onSettings = () => this.syncOptions();
         core.onHostsAlert = () => this.host.ensureCalculated();
+        core.isShown = () => this.host.shown;
+        core.onDeferred = () => this.host._markStale();
         this.syncOptions(false);
     }
 
@@ -459,6 +461,9 @@ class EvoImpl {
         this.core.onSettings = null;
         this.core.onPersist = null;
         this.core.onKindMismatch = null;
+        this.core.isShown = null;
+        this.core.onDeferred = null;
+        this.core.onHostsAlert = null;
         this.core.destroy();
     }
 }
