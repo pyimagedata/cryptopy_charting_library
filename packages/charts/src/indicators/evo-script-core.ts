@@ -25,6 +25,8 @@ export interface EvoBarColumns {
 }
 
 export interface EvoRunRequest {
+    /** script identity: the host may coalesce a still-queued older run of the same key */
+    key?: string;
     source: string;
     lang: 'pine' | 'evo' | 'auto';
     /** { inputId: value } overrides */
@@ -311,6 +313,7 @@ export interface EvoScriptState {
 // Runner registry
 // ---------------------------------------------------------------------------
 
+let _coreInstances = 0;
 let _runner: EvoScriptRunner | null = null;
 const _cores = new Set<EvoScriptCore>();
 /** Fires for any core state change (status / result / error); widgets filter by id */
@@ -904,6 +907,9 @@ export class EvoScriptCore {
 
     private _runTimes: Float64Array = new Float64Array(0);
     private _seq = 0;
+    private _supersededTries = 0;
+    /** unique per core instance (two cores restored with the same id must not coalesce each other) */
+    private readonly _runKeyId: string;
     private _timer: ReturnType<typeof setTimeout> | null = null;
     private _bars: readonly BarData[] = [];
     private _sig = '';
@@ -927,6 +933,7 @@ export class EvoScriptCore {
 
     constructor(id: string, settings: Partial<EvoScriptSettings>) {
         this.id = id;
+        this._runKeyId = `${id}#${++_coreInstances}`;
         this.settings = {
             source: settings.source ?? '',
             lang: settings.lang ?? 'auto',
@@ -1209,7 +1216,7 @@ export class EvoScriptCore {
         const so = this.settings.strategyOverrides;
         try {
             res = await _runner({
-                source: this.settings.source, lang: this.settings.lang,
+                source: this.settings.source, lang: this.settings.lang, key: this._runKeyId,
                 inputs: { ...this.settings.inputs }, bars: toColumns(bars),
                 chart: this._ctx ? {
                     symbol: this._ctx.symbol, exchange: this._ctx.exchange ?? '', timeframe: this._ctx.timeframe,
@@ -1222,15 +1229,26 @@ export class EvoScriptCore {
         } catch (e) {
             res = { error: { message: e instanceof Error ? e.message : String(e) } };
         }
-        this.lastRunMs = Date.now() - t0;
+        const elapsed = Date.now() - t0;
         if (this._destroyed || seq !== this._seq) return; // stale
-        this.runCount++;
-        this.lastBars = barsLen;
-        this.ms = typeof res?.ms === 'number' ? res.ms : this.lastRunMs;
         // tolerate the raw worker response shape {ok, output|error}
         if (res && typeof res === 'object' && res.ok === true && res.output) res = res.output;
         else if (res && typeof res === 'object' && res.ok === false) res = { error: res.error };
 
+        // cancelled by a newer run (host coalescing / worker restart): never an error, keep the previous output and try again shortly
+        const cancelled = res && typeof res === 'object' && (res.superseded === true || (res.error && (res.error.kind === 'superseded' || /superseded by a newer run/i.test(String(res.error.message ?? res.error)))));
+        if (cancelled) {
+            // a cancelled run is not a run: counters stay, the previous output stays; retry a few times, then rely on the next schedule()
+            this.status = this.output ? 'ok' : 'idle';
+            this._emit();
+            if (this._supersededTries < 5) { this._supersededTries++; setTimeout(() => { if (!this._destroyed) this.schedule(0); }, 150 * this._supersededTries); }
+            return;
+        }
+        this._supersededTries = 0;
+        this.lastRunMs = elapsed;
+        this.runCount++;
+        this.lastBars = barsLen;
+        this.ms = typeof res?.ms === 'number' ? res.ms : this.lastRunMs;
         // engine / worker not up yet (page still loading after a reload): keep waiting instead of showing an error
         const notReady = res && typeof res === 'object' && res.error && /engine not (loaded|ready)/i.test(String(res.error.message ?? res.error));
         if (notReady && this._notReadyTries < 40) {

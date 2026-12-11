@@ -79,6 +79,7 @@ export interface EvoScriptIndicatorOptions extends IndicatorOptions {
 const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume'];
 const INPUT_PREFIX = 'in:';
 const STYLE_PREFIX = 'st:';
+const ERROR_KEY = 'evo:error';
 
 function newId(): string {
     return `EvoScript_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
@@ -304,6 +305,8 @@ class EvoImpl {
     settingsConfig(): IndicatorSettingsConfig {
         const defs = this.core.output?.inputs ?? [];
         const sections: Array<{ title?: string; raw?: boolean; rows: SettingRow[] }> = [];
+        // the legend shows errors as a compact icon: the full message is readable here (also when there is no output after a compile error)
+        if (this.core.status === 'error' && this.core.error) sections.push({ raw: true, rows: [{ type: 'textarea', key: ERROR_KEY, label: this.core.error.kind === 'compile' ? t('Compile error') : t('Runtime error') }] });
         const byGroup = new Map<string, EvoInputDef[]>();
         for (const def of defs) {
             const g = def.group || '';
@@ -397,6 +400,7 @@ class EvoImpl {
     }
 
     getSetting(key: string): unknown {
+        if (key === ERROR_KEY) return this.core.status === 'error' && this.core.error ? localizedEvoErrorParts(this.core.error).detail : '';
         if (key === 'name') return this.core.settings.name;
         if (key.startsWith(STYLE_PREFIX)) {
             const it = this.styleItem(key);
@@ -412,6 +416,7 @@ class EvoImpl {
 
     /** @returns true when the key was handled */
     setSetting(key: string, value: unknown): boolean {
+        if (key === ERROR_KEY) return true; // read-only
         if (key === 'name') { this.core.setName(String(value ?? '')); return true; }
         if (key.startsWith(STYLE_PREFIX)) { this.core.setStyle(key.slice(STYLE_PREFIX.length), value); return true; }
         if (key.startsWith(INPUT_PREFIX)) {

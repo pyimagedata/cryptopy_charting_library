@@ -51,7 +51,7 @@ function ensureStyles(): void {
         .tvl-title { display: inline-flex; align-items: baseline; gap: 4px; }
         .tvl-name { color: var(--tvl-text); }
         .tvl-params { color: var(--tvl-muted); }
-        .tvl-err { color: #f23645; background: rgba(242, 54, 69, 0.14); border-radius: 3px; padding: 0 5px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+        .tvl-err { color: #f23645; margin-left: 4px; cursor: pointer; font-size: 12px; line-height: 1; flex: none; }
         .tvl-values { display: inline-flex; align-items: center; gap: ${m.gap}px; }
         .tvl-hidden .tvl-title { opacity: ${m.dimmedOpacity}; }
         .tvl-hidden .tvl-values { display: none; }
@@ -257,8 +257,17 @@ export class IndicatorLegendList {
         if (info.error) {
             const err = document.createElement('span');
             err.className = 'tvl-err';
-            err.textContent = '\u26A0 ' + (info.error.length > 48 ? info.error.slice(0, 47) + '\u2026' : info.error);
-            err.title = info.errorDetail ?? info.error;
+            err.textContent = '\u26A0';
+            err.title = info.errorDetail ?? info.error; // full message on hover
+            err.setAttribute('role', 'button');
+            err.setAttribute('aria-label', info.errorDetail ?? info.error);
+            err.addEventListener('mousedown', (e) => e.stopPropagation());
+            err.addEventListener('dblclick', (e) => e.stopPropagation());
+            err.addEventListener('click', (e) => { // click opens the script's settings (where the full error is shown)
+                e.stopPropagation();
+                const rect = err.getBoundingClientRect();
+                this._handler('settings', ind, { x: rect.left, y: rect.bottom, rect });
+            });
             row.appendChild(err);
         }
 
