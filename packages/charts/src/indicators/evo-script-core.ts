@@ -217,6 +217,8 @@ export interface EvoStrategy {
     fills: EvoStrategyFill[];
     equity: Float64Array; drawdown: Float64Array; buyHold: Float64Array; positionSize: Float64Array;
     summary: EvoStrategySummary;
+    /** Present only when a backtest date range is set: bounds (null = unbounded) and the effective bar indices (-1/-1 = no bar in range) */
+    range?: { from: number | null; to: number | null; startBar: number; endBar: number };
     truncated: boolean;
 }
 
@@ -526,6 +528,10 @@ export function normalizeStrategy(raw: any): EvoStrategy | undefined {
     st.equity = barSeries(raw.equity); st.drawdown = barSeries(raw.drawdown);
     st.buyHold = barSeries(raw.buyHold); st.positionSize = barSeries(raw.positionSize);
     st.summary = summary;
+    if (raw.range && typeof raw.range === 'object') {
+        const r = raw.range;
+        st.range = { from: nullNum(r.from), to: nullNum(r.to), startBar: Math.round(fin(r.startBar, -1)), endBar: Math.round(fin(r.endBar, -1)) };
+    }
     st.truncated = raw.truncated === true;
     return st;
 }
@@ -552,6 +558,16 @@ export function sanitizeStrategyOverrides(v: unknown): Record<string, unknown> {
     if (typeof src.processOrdersOnClose === 'boolean') o.processOrdersOnClose = src.processOrdersOnClose;
     if (typeof src.calcOnOrderFills === 'boolean') o.calcOnOrderFills = src.calcOnOrderFills;
     if (src.closeEntriesRule === 'FIFO' || src.closeEntriesRule === 'ANY') o.closeEntriesRule = src.closeEntriesRule;
+    // backtest date range (epoch ms, host override only). Each bound: finite number >= 0; absent / null = unbounded. Both set with from >= to: both dropped (the engine ignores such a range too)
+    {
+        const rf = src.rangeFrom, rt = src.rangeTo;
+        const from = typeof rf === 'number' && Number.isFinite(rf) && rf >= 0 ? rf : null;
+        const to = typeof rt === 'number' && Number.isFinite(rt) && rt >= 0 ? rt : null;
+        if (!(from !== null && to !== null && !(from < to))) {
+            if (from !== null) o.rangeFrom = from;
+            if (to !== null) o.rangeTo = to;
+        }
+    }
     num0('marginLong', 0, 100000);
     num0('marginShort', 0, 100000);
     num0('riskFreeRate', -100, 1000);
