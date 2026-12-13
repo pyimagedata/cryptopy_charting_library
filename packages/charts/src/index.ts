@@ -12,6 +12,8 @@ export { BarData, LineData, WhitespaceData, SeriesDataItem, BarCoordinates, isBa
 export { Coordinate, TimePointIndex, BarPrice, coordinate, timePointIndex, barPrice } from './model/coordinate';
 
 // Renderers
+export { normalizeChartStyleState, defaultChartStyleState } from './renderers/chart-style-state';
+export type { ChartStyleState } from './renderers/chart-style-state';
 export { CandlestickRenderer } from './renderers/candlestick-renderer';
 export { LineRenderer } from './renderers/line-renderer';
 export { AreaRenderer } from './renderers/area-renderer';

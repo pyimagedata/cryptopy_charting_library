@@ -1,7 +1,9 @@
 import { CandlestickSeriesOptions } from '../model/candlestick-series';
 import { HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { ThemeType } from '../helpers/themes';
-import { t, onLanguageChange } from '../helpers/translations';
+import { t, onLanguageChange, getCurrentLanguage } from '../helpers/translations';
+import { ChartTypeId } from '../renderers/chart-style-helpers';
+import { StyleOptions, STYLE_ROWS, StyleRow, toHexColor, colorAlpha, hexWithAlpha } from '../renderers/chart-style-state';
 import { getAlertSettings, setAlertSetting, AlertSettingKey } from '../alerts/alert-settings';
 import { CanvasChartApi, CanvasSnapshot, buildCanvasTab, restoreCanvas, snapshotCanvas } from './chart_settings/canvas-tab';
 
@@ -56,6 +58,8 @@ export class ChartSettingsModal {
     private _pendingApply: (() => void) | null = null;
     private _chart: CanvasChartApi | null = null;
     private _canvasSnapshot: CanvasSnapshot | null = null;
+    /** Undo of live style changes; cleared by OK, run by hide() (Cancel / Esc / close) */
+    private _styleRevert: (() => void) | null = null;
 
     constructor(container: HTMLElement) {
         this._overlay = document.createElement('div');
@@ -221,6 +225,7 @@ export class ChartSettingsModal {
         this._okButton.addEventListener('click', () => {
             this._pendingApply?.();
             this._canvasSnapshot = null; // keep the live canvas changes
+            this._styleRevert = null; // keep the live style changes
             this.hide();
         });
 
@@ -301,6 +306,7 @@ export class ChartSettingsModal {
     ): void {
         const draft: CandlestickAppearanceSettings = { ...settings };
         this._activeTab = 'symbol';
+        this._styleRevert = null;
         this._pendingApply = () => onApply({ ...draft });
         this._renderContent = () => {
             if (this._activeTab !== 'symbol') {
@@ -342,6 +348,7 @@ export class ChartSettingsModal {
     ): void {
         const draft: HeikenAshiAppearanceSettings = { ...settings };
         this._activeTab = 'symbol';
+        this._styleRevert = null;
         this._pendingApply = () => onApply({ ...draft });
         this._renderContent = () => {
             if (this._activeTab !== 'symbol') {
@@ -377,8 +384,105 @@ export class ChartSettingsModal {
         this.show();
     }
 
+    /**
+     * Symbol tab of the line-like / style-aware chart types. `onLive` is called on every change (live preview),
+     * `onCommit` on OK; Cancel / close calls `onRestore()` (which re-applies the raw original values).
+     */
+    showSeriesStyle(
+        type: ChartTypeId,
+        initial: StyleOptions,
+        onLive: (next: StyleOptions) => void,
+        onCommit: () => void,
+        onRestore: () => void,
+    ): void {
+        const draft: StyleOptions = { ...initial };
+        const rows: StyleRow[] = STYLE_ROWS[type] ?? [];
+        const title = this._styleTitle(type);
+        this._activeTab = 'symbol';
+        this._pendingApply = () => { onLive({ ...draft }); onCommit(); };
+        this._styleRevert = () => onRestore();
+        const set = (key: string, value: string | number | boolean) => {
+            draft[key] = value;
+            onLive({ ...draft });
+        };
+        this._renderContent = () => {
+            if (this._activeTab !== 'symbol') {
+                this._renderPlaceholder();
+                return;
+            }
+            this._content.innerHTML = '';
+            this._content.appendChild(this._createSectionTitle(title));
+            for (const row of rows) this._content.appendChild(this._createStyleRow(row, draft, set));
+        };
+        this._updateSidebarState();
+        this._renderContent();
+        this.show();
+    }
+
+    /** Closes the series-style dialog as Cancel if it is open (chart type switched / series rebuilt underneath it) */
+    closeSeriesStyle(): void {
+        if (this._styleRevert) this.hide();
+    }
+
+    private _styleTitle(type: ChartTypeId): string {
+        const names: Record<ChartTypeId, string> = {
+            'bars': 'Bars', 'candles': 'Candlestick', 'hollow-candles': 'Hollow candles', 'heiken-ashi': 'Heiken Ashi',
+            'line': 'Line', 'line-markers': 'Line with markers', 'step-line': 'Step line', 'area': 'Area',
+            'hlc-area': 'HLC area', 'baseline': 'Baseline', 'columns': 'Columns', 'high-low': 'High-Low',
+        };
+        return t(names[type]).toLocaleUpperCase(getCurrentLanguage());
+    }
+
+    private _createStyleRow(row: StyleRow, draft: StyleOptions, set: (key: string, v: string | number | boolean) => void): HTMLElement {
+        if (row.kind === 'updown') {
+            return this._createBodyRow(t(row.label), true, toHexColor(String(draft[row.up])) ?? '#26a69a', toHexColor(String(draft[row.down])) ?? '#ef5350', (up, down) => {
+                set(row.up, up);
+                set(row.down, down);
+            });
+        }
+        const wrap = document.createElement('div');
+        wrap.style.cssText = `
+            display: grid;
+            grid-template-columns: 206px 120px;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+        `;
+        const label = document.createElement('div');
+        label.textContent = t(row.label);
+        label.style.cssText = 'font-size: 16px; line-height: 1.2;';
+        wrap.appendChild(label);
+        if (row.kind === 'color') {
+            const current = String(draft[row.key] ?? '#2962ff');
+            const alpha = row.fill ? colorAlpha(current) : 1;
+            wrap.appendChild(this._createColorChip(toHexColor(current) ?? '#2962ff', (hex) => set(row.key, row.fill ? hexWithAlpha(hex, alpha) : hex)));
+        } else if (row.kind === 'number') {
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.min = String(row.min);
+            input.max = String(row.max);
+            input.step = String(row.step);
+            input.value = String(draft[row.key] ?? row.min);
+            input.style.cssText = this._selectStyle() + 'min-width: 0; width: 100px;';
+            input.addEventListener('input', () => {
+                const v = Number(input.value);
+                if (input.value !== '' && Number.isFinite(v)) set(row.key, Math.min(row.max, Math.max(row.min, v)));
+            });
+            wrap.appendChild(input);
+        } else {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = draft[row.key] === true;
+            box.style.cssText = 'width: 22px; height: 22px; margin: 0; cursor: pointer; accent-color: #2962ff;';
+            box.addEventListener('change', () => set(row.key, box.checked));
+            wrap.appendChild(box);
+        }
+        return wrap;
+    }
+
     showUnsupported(message: string): void {
         this._activeTab = 'symbol';
+        this._styleRevert = null;
         this._pendingApply = null;
         this._renderContent = () => {
             if (this._renderCanvas() || this._renderAlerts()) return;
@@ -427,6 +531,9 @@ export class ChartSettingsModal {
     hide(): void {
         if (this._chart && this._canvasSnapshot) restoreCanvas(this._chart, this._canvasSnapshot);
         this._canvasSnapshot = null;
+        const revert = this._styleRevert;
+        this._styleRevert = null;
+        revert?.();
         this._overlay.style.display = 'none';
         this._removeKeyHandler();
     }

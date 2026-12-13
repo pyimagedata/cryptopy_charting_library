@@ -119,21 +119,31 @@ export class IndicatorManager {
     }
 
     // --- Event setters ---
+    // Setters ADD a listener (the chart widget and the state manager both listen); assigning must never drop
+    // the previous one, or Evo overlay indicators recreated after their first run lose their redraw wiring.
+
+    private _chain<T>(prev: ((x: T) => void) | null, next: (x: T) => void): (x: T) => void {
+        // one listener throwing must not skip the other (autosave / pane bookkeeping)
+        return prev ? (x: T) => {
+            try { prev(x); } catch (e) { console.error(e); }
+            try { next(x); } catch (e) { console.error(e); }
+        } : next;
+    }
 
     set onIndicatorAdded(callback: (indicator: Indicator) => void) {
-        this._onIndicatorAdded = callback;
+        this._onIndicatorAdded = this._chain(this._onIndicatorAdded, callback);
     }
 
     set onIndicatorRemoved(callback: (indicator: Indicator) => void) {
-        this._onIndicatorRemoved = callback;
+        this._onIndicatorRemoved = this._chain(this._onIndicatorRemoved, callback);
     }
 
     set onPaneAdded(callback: (indicator: PanelIndicator) => void) {
-        this._onPaneAdded = callback;
+        this._onPaneAdded = this._chain(this._onPaneAdded, callback);
     }
 
     set onPaneRemoved(callback: (indicator: PanelIndicator) => void) {
-        this._onPaneRemoved = callback;
+        this._onPaneRemoved = this._chain(this._onPaneRemoved, callback);
     }
 
     // --- Theme ---

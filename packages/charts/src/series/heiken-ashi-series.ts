@@ -57,6 +57,11 @@ export class HeikenAshiSeries extends Series<BarData> {
         this._calculateHeikenAshi(data);
     }
 
+    public override destroy(): void {
+        super.destroy();
+        this._haData = [];
+    }
+
     public get haData(): BarData[] {
         return this._haData;
     }
@@ -198,6 +203,9 @@ interface BarWithCoordinates {
  * Heiken Ashi Renderer
  */
 class HeikenAshiRenderer implements CanvasRenderer {
+    /** Per-bar colour override (Evo Script barcolor): bar index -> colour, null = series colours */
+    barColor: ((index: number) => string | null) | null = null;
+
     constructor(private _series: HeikenAshiSeries) { }
 
     public draw(scope: BitmapCoordinatesScope, bars: BarWithCoordinates[], _backgroundColor: string = '#1a1a2e', barSpacing: number = 6): void {
@@ -213,7 +221,7 @@ class HeikenAshiRenderer implements CanvasRenderer {
         for (const bar of bars) {
             const data = bar.data;
             const isUp = data.close >= data.open;
-            const color = isUp ? options.upColor : options.downColor;
+            const color = (this.barColor && this.barColor(bar.index)) || (isUp ? options.upColor : options.downColor);
 
             const x = Math.round(bar.x * horizontalPixelRatio);
             const openY = Math.round((bar.openY ?? 0) * verticalPixelRatio);

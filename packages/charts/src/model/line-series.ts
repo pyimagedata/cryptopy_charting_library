@@ -45,4 +45,9 @@ export class LineSeries extends Series<LineData> {
         this._lineOptions = { ...this._lineOptions, ...options };
         this._options = this._lineOptions;
     }
+
+    /** Autoscale follows the close (same as the other line-like chart types) */
+    override getPriceRange(from: number, to: number): { min: number; max: number } | null {
+        return this.closeOnlyPriceRange(from, to);
+    }
 }

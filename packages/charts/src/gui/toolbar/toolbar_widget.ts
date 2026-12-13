@@ -8,6 +8,8 @@ import { displaySymbol } from '../../helpers/display-aliases';
 import { REPLAY_ICONS } from '../replay/replay-icons';
 import { FONT_SANS } from '../../helpers/fonts';
 
+import { CHART_TYPE_GROUPS, ChartTypeId } from '../../renderers/chart-style-helpers';
+
 // SVG Icons for toolbar
 const TOOLBAR_ICONS = {
     search: `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -36,6 +38,17 @@ const TOOLBAR_ICONS = {
         <rect x="4" y="20" width="10" height="2" rx="0.5" opacity="0.4"/>
         <rect x="4" y="24" width="6" height="2" rx="0.5" opacity="0.2"/>
     </svg>`,
+};
+
+const CHART_STYLE_ICONS = {
+    bars: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5v18M6 10h3M9 18h3M19 4v17M16 8h3M19 15h3"/></svg>`,
+    hollowCandles: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="9.5" width="5" height="9"/><path d="M9 5v4.5M9 18.5V23"/><rect x="16.5" y="7.5" width="5" height="9" fill="currentColor"/><path d="M19 4v3.5M19 16.5V21"/></svg>`,
+    lineMarkers: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l6-7 5 4 9-10"/><circle cx="4" cy="20" r="1.8" fill="currentColor"/><circle cx="10" cy="13" r="1.8" fill="currentColor"/><circle cx="15" cy="17" r="1.8" fill="currentColor"/><circle cx="24" cy="7" r="1.8" fill="currentColor"/></svg>`,
+    stepLine: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h5v-6h5v4h5V8h5"/></svg>`,
+    hlcArea: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9l6 3 6-5 8 4"/><path d="M4 21l6-3 6 1 8-4"/><path d="M4 15l6-1 6-2 8 1" stroke-dasharray="2 2"/><path d="M4 9l6 3 6-5 8 4v3l-8-1-6 2-6 1z" fill="currentColor" fill-opacity="0.25" stroke="none"/></svg>`,
+    baseline: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h22" stroke-dasharray="2 2" opacity="0.6"/><path d="M4 18l6 3 5-8 4 2 5-8"/><path d="M4 14v4l6 3 3-5z" fill="currentColor" fill-opacity="0.3" stroke="none"/></svg>`,
+    columns: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 23V14M11 23V9M16 23V16M21 23V6" stroke-width="3"/></svg>`,
+    highLow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="4" height="16"/><rect x="13" y="10" width="4" height="10" fill="currentColor"/><rect x="20" y="5" width="4" height="12"/></svg>`,
 };
 
 const HEIKEN_ASHI_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="currentColor"><path d="M9 8v12h3V8H9zm-1-.502C8 7.223 8.215 7 8.498 7h4.004c.275 0 .498.22.498.498v13.004a.493.493 0 0 1-.498.498H8.498A.496.496 0 0 1 8 20.502V7.498z"></path><path d="M10 4h1v3.5h-1z"></path><path d="M17 6v6h3V6h-3zm-1-.5c0-.276.215-.5.498-.5h4.004c.275 0 .498.23.498.5v7c0 .276-.215.5-.498.5h-4.004a.503.503 0 0 1-.498-.5v-7z"></path><path d="M18 2h1v3.5h-1z"></path></svg>`;
@@ -74,7 +87,7 @@ function writeStoredList(key: string, list: string[]): void {
     }
 }
 
-export type ChartType = 'candles' | 'line' | 'area' | 'heiken-ashi';
+export type ChartType = ChartTypeId;
 
 export interface ToolbarOptions {
     symbol?: string;
@@ -681,12 +694,21 @@ export class ToolbarWidget {
     // --- Grafik tipi dropdown ---
 
     private _chartTypes(): { type: ChartType; icon: string; title: string }[] {
-        return [
-            { type: 'candles', icon: TOOLBAR_ICONS.candles, title: t('Candlestick') },
-            { type: 'line', icon: TOOLBAR_ICONS.line, title: t('Line') },
-            { type: 'area', icon: TOOLBAR_ICONS.area, title: t('Area') },
-            { type: 'heiken-ashi', icon: HEIKEN_ASHI_ICON, title: t('Heiken Ashi') },
-        ];
+        const info: Record<ChartType, { icon: string; title: string }> = {
+            'bars': { icon: CHART_STYLE_ICONS.bars, title: t('Bars') },
+            'candles': { icon: TOOLBAR_ICONS.candles, title: t('Candlestick') },
+            'hollow-candles': { icon: CHART_STYLE_ICONS.hollowCandles, title: t('Hollow candles') },
+            'heiken-ashi': { icon: HEIKEN_ASHI_ICON, title: t('Heiken Ashi') },
+            'line': { icon: TOOLBAR_ICONS.line, title: t('Line') },
+            'line-markers': { icon: CHART_STYLE_ICONS.lineMarkers, title: t('Line with markers') },
+            'step-line': { icon: CHART_STYLE_ICONS.stepLine, title: t('Step line') },
+            'area': { icon: TOOLBAR_ICONS.area, title: t('Area') },
+            'hlc-area': { icon: CHART_STYLE_ICONS.hlcArea, title: t('HLC area') },
+            'baseline': { icon: CHART_STYLE_ICONS.baseline, title: t('Baseline') },
+            'columns': { icon: CHART_STYLE_ICONS.columns, title: t('Columns') },
+            'high-low': { icon: CHART_STYLE_ICONS.highLow, title: t('High-Low') },
+        };
+        return CHART_TYPE_GROUPS.flat().map((type) => ({ type, ...info[type] }));
     }
 
     private _createChartTypeButtons(): void {
@@ -715,16 +737,21 @@ export class ToolbarWidget {
     }
 
     private _buildChartTypeMenu(menu: HTMLElement): void {
-        for (const { type, icon, title } of this._chartTypes()) {
-            this._menuItem(menu, {
-                html: `<span style="display:flex;margin-right:8px;">${icon}</span><span>${title}</span>`,
-                active: type === this._activeChartType,
-                onSelect: () => {
-                    this._closeMenu();
-                    this.setChartType(type);
-                },
-            });
-        }
+        const all = this._chartTypes();
+        CHART_TYPE_GROUPS.forEach((group, gi) => {
+            if (gi > 0) this._menuSeparator(menu);
+            for (const type of group) {
+                const { icon, title } = all.find((c) => c.type === type)!;
+                this._menuItem(menu, {
+                    html: `<span style="display:flex;margin-right:8px;">${icon}</span><span>${title}</span>`,
+                    active: type === this._activeChartType,
+                    onSelect: () => {
+                        this._closeMenu();
+                        this.setChartType(type);
+                    },
+                });
+            }
+        });
     }
 
     // --- Ortak acilir menu ---

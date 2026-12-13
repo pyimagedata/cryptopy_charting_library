@@ -1369,6 +1369,10 @@ export class MultiChartLayout {
         chart.setDomEnabled(this._domEnabled);
         chart.symbolChanged.subscribe((payload) => this._handleSymbolChanged(i, payload as any));
         chart.timeframeChanged.subscribe((timeframe) => this._handleTimeframeChanged(i, timeframe));
+        // API / restore changes of the chart type keep the shared toolbar button in sync (no-op when it is already shown)
+        chart.chartTypeChanged.subscribe((type) => {
+            if (i === this._activeIndex) this._toolbarWidget?.setChartType(type, false);
+        });
         chart.setCrosshairSyncEnabled(this._sync.crosshair);
         chart.replay.onStateChange.subscribe(() => {
             this._handleReplayState(i);

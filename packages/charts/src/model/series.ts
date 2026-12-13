@@ -164,6 +164,22 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
         return min === Infinity ? null : { min, max };
     }
 
+    /** Price range of the close (bar data) / value (line data) only; used by line-like chart types. */
+    protected closeOnlyPriceRange(from: number, to: number): { min: number; max: number } | null {
+        if (this._data.length === 0) return null;
+        let min = Infinity;
+        let max = -Infinity;
+        const start = Math.max(0, Math.floor(from));
+        const end = Math.min(this._data.length - 1, Math.ceil(to));
+        for (let i = start; i <= end; i++) {
+            const item = this._data[i];
+            const v = isBarData(item) ? item.close : isLineData(item) ? item.value : NaN;
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        return min === Infinity ? null : { min, max };
+    }
+
     // --- Coordinate calculation ---
 
     /**

@@ -11,6 +11,7 @@ import { AreaSeries } from '../model/area-series';
 import { HeikenAshiSeries } from '../series/heiken-ashi-series';
 import { CandlestickRenderer } from '../renderers/candlestick-renderer';
 import { LineRenderer } from '../renderers/line-renderer';
+import { isBarColorTarget } from '../renderers/chart-style-helpers';
 import { AreaRenderer } from '../renderers/area-renderer';
 import { GridRenderer } from '../renderers/grid-renderer';
 import { WatermarkRenderer } from '../renderers/watermark-renderer';
@@ -550,12 +551,19 @@ export class PaneWidget implements Disposable {
             }
         }
 
+        // drop renderers of series that were removed (chart type switches create a new series every time)
+        if (this._seriesRenderers.size > this._model.serieses.length) {
+            for (const s of this._seriesRenderers.keys()) {
+                if (!this._model.serieses.includes(s)) this._seriesRenderers.delete(s);
+            }
+        }
+
         // Render
         if (renderer) {
             const backgroundColor = this._model.options.layout.backgroundColor;
             const barSpacing = this._model.timeScale.barSpacing;
             // Pass background color and barSpacing
-            if (renderer instanceof CandlestickRenderer) {
+            if (isBarColorTarget(renderer)) {
                 renderer.barColor = series === this._model.serieses[0] ? this._barColorOverride() : null;
             }
             (renderer as any).draw(scope, bars, backgroundColor, barSpacing);

@@ -9,6 +9,9 @@ import { onFontsChanged, ensureFontInheritStyle } from '../helpers/fonts';import
 import { LineSeries, LineSeriesOptions } from '../model/line-series';
 import { AreaSeries, AreaSeriesOptions } from '../model/area-series';
 import { HeikenAshiSeries, HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
+import { StyledSeries, StyledSeriesOptions } from '../series/styled-series';
+import { ChartTypeId, isChartStyleId } from '../renderers/chart-style-helpers';
+import { ChartStyleState, StyleOptions, normalizeChartStyleState, sanitizeStyleOptions, chartTypeHasStyleRows, STYLE_SCHEMA } from '../renderers/chart-style-state';
 import { BarData, LineData } from '../model/data';
 import { PriceScale, PriceScaleMode } from '../model/price-scale';
 import { PaneWidget } from './pane-widget';
@@ -322,6 +325,14 @@ export class ChartWidget implements Disposable {
     private _currentTheme: ThemeType = 'light';
     private _candlestickStyleOverrides: Partial<CandlestickSeriesOptions> = {};
     private _heikenAshiStyleOverrides: Partial<HeikenAshiSeriesOptions> = {};
+    /** Style option overrides of the other chart types (line, area and the style-aware types), keyed by chart type */
+    private _typeStyleOverrides: Partial<Record<ChartTypeId, StyleOptions>> = {};
+    /** Reserved for later derived chart types (renko, ...); carried through get/setChartStyle untouched */
+    private _derivedStyleState: Record<string, unknown> | undefined;
+    /** True while the main series is swapped for a style that draws the same bars: indicators must not be recomputed */
+    private _swappingMainSeries = false;
+    private readonly _chartTypeChanged = new Delegate<ChartType>();
+    private readonly _chartStyleChanged = new Delegate<ChartStyleState>();
 
     // Orderbook Heatmap
     private _dataProvider: OrderbookProvider | null = null;
@@ -794,6 +805,50 @@ export class ChartWidget implements Disposable {
         return this._activeChartType;
     }
 
+    /** Fires when the chart type changes (user, API or setChartStyle) */
+    get chartTypeChanged(): Delegate<ChartType> {
+        return this._chartTypeChanged;
+    }
+
+    /** Fires (with the new state) when the chart type or any style option of a chart type changes */
+    get chartStyleChanged(): Delegate<ChartStyleState> {
+        return this._chartStyleChanged;
+    }
+
+    /** Persistable chart type + style overrides (JSON-safe; candle and Heiken Ashi overrides included) */
+    getChartStyle(): ChartStyleState {
+        const styles: Partial<Record<ChartTypeId, StyleOptions>> = {};
+        for (const [id, o] of Object.entries(this._typeStyleOverrides)) styles[id as ChartTypeId] = { ...o };
+        if (Object.keys(this._candlestickStyleOverrides).length > 0) styles['candles'] = sanitizeStyleOptions('candles', this._candlestickStyleOverrides);
+        if (Object.keys(this._heikenAshiStyleOverrides).length > 0) styles['heiken-ashi'] = sanitizeStyleOptions('heiken-ashi', this._heikenAshiStyleOverrides);
+        const state: ChartStyleState = { type: this._activeChartType, styles };
+        if (this._derivedStyleState) state.derived = JSON.parse(JSON.stringify(this._derivedStyleState));
+        return state;
+    }
+
+    /** Restore a saved style state (any input is normalised). Fires chartTypeChanged if the type changed, never chartStyleChanged. */
+    setChartStyle(raw: unknown): void {
+        const state = normalizeChartStyleState(raw);
+        this._toolbarWidget?.setChartType(state.type, false);
+        // unchanged type + overrides: nothing to rebuild or recompute
+        if (JSON.stringify(normalizeChartStyleState(this.getChartStyle())) === JSON.stringify(state)) return;
+        this._chartSettingsModal?.closeSeriesStyle();
+        this._candlestickStyleOverrides = { ...(state.styles['candles'] ?? {}) } as Partial<CandlestickSeriesOptions>;
+        this._heikenAshiStyleOverrides = { ...(state.styles['heiken-ashi'] ?? {}) } as Partial<HeikenAshiSeriesOptions>;
+        this._typeStyleOverrides = {};
+        for (const [id, o] of Object.entries(state.styles)) {
+            if (id !== 'candles' && id !== 'heiken-ashi' && o) this._typeStyleOverrides[id as ChartTypeId] = { ...o };
+        }
+        this._derivedStyleState = state.derived;
+        const typeChanged = state.type !== this._activeChartType;
+        this._onChartTypeChange(state.type, false);
+        if (typeChanged) this._chartTypeChanged.fire(state.type); // UI sync only; the style event stays silent
+    }
+
+    private _fireChartStyleChanged(): void {
+        this._chartStyleChanged.fire(this.getChartStyle());
+    }
+
     get priceScaleMode(): 'normal' | 'logarithmic' {
         return this._model.rightPriceScale.mode === PriceScaleMode.Logarithmic ? 'logarithmic' : 'normal';
     }
@@ -1168,7 +1223,7 @@ export class ChartWidget implements Disposable {
         return this._model.addHeikenAshiSeries(options);
     }
 
-    setData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries, data: BarData[] | LineData[]): void {
+    setData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries, data: BarData[] | LineData[]): void {
         // Replay: the primary series' data becomes the replay buffer, only revealed bars are shown
         if (series === this._model.serieses[0] && this._replay.interceptData(data as BarData[])) {
             return;
@@ -1190,7 +1245,7 @@ export class ChartWidget implements Disposable {
      * Returns the number of bars actually prepended (0 = nothing done, e.g. replay is active).
      */
     prependData(
-        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries,
+        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries,
         olderBars: BarData[] | LineData[],
         options: { replaceFirst?: boolean } = {},
     ): number {
@@ -1230,7 +1285,7 @@ export class ChartWidget implements Disposable {
     }
 
     /** Real data application (bypasses the replay interception). */
-    private _applyData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries, data: BarData[] | LineData[]): void {
+    private _applyData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries, data: BarData[] | LineData[]): void {
         series.setData(data as any);
 
         // Update timestamps
@@ -1322,7 +1377,7 @@ export class ChartWidget implements Disposable {
     }
 
     private _resolveIndicatorSourceData(
-        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries,
+        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries,
         fallbackData: BarData[]
     ): BarData[] {
         if (series instanceof HeikenAshiSeries) {
@@ -2571,16 +2626,29 @@ export class ChartWidget implements Disposable {
         b.innerHTML = `<svg width="${m.iconSize}" height="${m.iconSize}" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
     }
 
-    private _onChartTypeChange(type: ChartType): void {
+    private _onChartTypeChange(type: ChartType, emit: boolean = true): void {
+        this._chartSettingsModal?.closeSeriesStyle(); // an open style dialog belongs to the series that is being replaced
+        const previousType = this._activeChartType;
         this._activeChartType = type;
         console.log('📊 Chart type changed:', type);
 
+        this._rebuildMainSeries(type, previousType === 'heiken-ashi' || type === 'heiken-ashi');
+        if (emit) {
+            this._chartTypeChanged.fire(type);
+            this._fireChartStyleChanged();
+        }
+    }
+
+    /** `derivedSource`: the old or the new series feeds the indicators different bars (Heiken Ashi); otherwise only the series swaps */
+    private _rebuildMainSeries(type: ChartType, derivedSource: boolean): void {
         // Get current data from existing series
         const currentSeries = this._model.serieses[0];
         if (!currentSeries) return;
 
         const data = currentSeries.data;
 
+        this._swappingMainSeries = !derivedSource;
+        try {
         // Remove old series
         this._model.removeSeries(currentSeries);
 
@@ -2590,15 +2658,17 @@ export class ChartWidget implements Disposable {
             case 'line':
                 newSeries = this._model.addLineSeries({
                     color: '#2962ff',
-                    lineWidth: 2
-                });
+                    lineWidth: 2,
+                    ...this._typeStyleOverrides['line']
+                } as Partial<LineSeriesOptions>);
                 break;
             case 'area':
                 newSeries = this._model.addAreaSeries({
                     lineColor: '#2962ff',
                     topColor: 'rgba(41, 98, 255, 0.4)',
-                    bottomColor: 'rgba(41, 98, 255, 0)'
-                });
+                    bottomColor: 'rgba(41, 98, 255, 0)',
+                    ...this._typeStyleOverrides['area']
+                } as Partial<AreaSeriesOptions>);
                 break;
             case 'heiken-ashi':
                 newSeries = this._model.addHeikenAshiSeries({
@@ -2611,6 +2681,16 @@ export class ChartWidget implements Disposable {
                 break;
             case 'candles':
             default:
+                if (isChartStyleId(type)) {
+                    // time-based styles: same 1:1 OHLC bars, only the drawing differs (candle colours carry over)
+                    const o = this._candlestickStyleOverrides;
+                    newSeries = this._model.addStyledSeries(type, {
+                        ...(o.upColor ? { upColor: o.upColor } : {}),
+                        ...(o.downColor ? { downColor: o.downColor } : {}),
+                        ...this._typeStyleOverrides[type],
+                    } as Partial<StyledSeriesOptions>);
+                    break;
+                }
                 newSeries = this._model.addCandlestickSeries({
                     upColor: '#26a69a',
                     downColor: '#ef5350',
@@ -2623,8 +2703,16 @@ export class ChartWidget implements Disposable {
 
         // Restore data
         if (data.length > 0) {
-            // `data` is what is displayed (during replay: already truncated), so bypass replay interception
-            this._applyData(newSeries as any, data as any);
+            if (derivedSource) {
+                // `data` is what is displayed (during replay: already truncated), so bypass replay interception
+                this._applyData(newSeries as any, data as any);
+            } else {
+                // same 1:1 source bars: timestamps, drawings, indicators and Evo scripts are unaffected, only the drawing changes
+                newSeries.setData(data as any);
+            }
+        }
+        } finally {
+            this._swappingMainSeries = false;
         }
     }
 
@@ -3916,7 +4004,7 @@ export class ChartWidget implements Disposable {
 
     private _onInvalidated(reason: InvalidateReason): void {
         // If data changed or full update triggered, update indicators
-        if (reason === InvalidateReason.Data || reason === InvalidateReason.Layout) {
+        if (!this._swappingMainSeries && (reason === InvalidateReason.Data || reason === InvalidateReason.Layout)) {
             const mainSeries = this._model.serieses[0];
             if (mainSeries) {
                 const data = mainSeries.data;
@@ -4252,6 +4340,8 @@ export class ChartWidget implements Disposable {
             if (series instanceof CandlestickSeries) {
                 const opts = series.candleOptions;
                 color = price >= open ? opts.upColor : opts.downColor;
+            } else if (series instanceof StyledSeries) {
+                color = series.lastValueColor(last as BarData);
             }
         } else {
             // Line/Area
@@ -4381,6 +4471,7 @@ export class ChartWidget implements Disposable {
                 this._candlestickStyleOverrides = { ...next };
                 series.applyOptions(next);
                 this._scheduleDraw();
+                this._fireChartStyleChanged();
             });
             return;
         }
@@ -4395,6 +4486,32 @@ export class ChartWidget implements Disposable {
             }, (next) => {
                 this._heikenAshiStyleOverrides = { ...next };
                 series.applyOptions(next);
+                this._scheduleDraw();
+                this._fireChartStyleChanged();
+            });
+            return;
+        }
+
+        const type = this._activeChartType;
+        if ((series instanceof StyledSeries || series instanceof LineSeries || series instanceof AreaSeries) && chartTypeHasStyleRows(type)) {
+            const target = series as StyledSeries;
+            // raw values of every key the dialog edits: Cancel restores exactly these
+            const raw: StyleOptions = {};
+            const live = series.options as unknown as StyleOptions;
+            for (const key of Object.keys(STYLE_SCHEMA[type])) if (key in live) raw[key] = live[key];
+            const initial = sanitizeStyleOptions(type, raw);
+            const hadOverrides = this._typeStyleOverrides[type];
+            // live apply on every change; only keys the user changed become overrides (inherited colours keep following)
+            this._chartSettingsModal.showSeriesStyle(type, initial, (next) => {
+                const clean = sanitizeStyleOptions(type, next);
+                const merged: StyleOptions = { ...hadOverrides };
+                for (const key of Object.keys(clean)) if (clean[key] !== initial[key]) merged[key] = clean[key];
+                if (Object.keys(merged).length > 0) this._typeStyleOverrides[type] = merged; else delete this._typeStyleOverrides[type];
+                target.applyOptions(clean as Partial<StyledSeriesOptions>);
+                this._scheduleDraw();
+            }, () => this._fireChartStyleChanged(), () => {
+                target.applyOptions(raw as Partial<StyledSeriesOptions>);
+                if (hadOverrides) this._typeStyleOverrides[type] = hadOverrides; else delete this._typeStyleOverrides[type];
                 this._scheduleDraw();
             });
             return;
@@ -5144,6 +5261,8 @@ export class ChartWidget implements Disposable {
         this._symbolChanged.destroy();
         this._crosshairMoved.destroy();
         this._timeframeChanged.destroy();
+        this._chartTypeChanged.destroy();
+        this._chartStyleChanged.destroy();
         this._indicatorManager.destroy();
 
         // Dispose indicator panes

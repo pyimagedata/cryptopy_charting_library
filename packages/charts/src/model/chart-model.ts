@@ -5,6 +5,8 @@ import { CandlestickSeries, CandlestickSeriesOptions } from './candlestick-serie
 import { LineSeries, LineSeriesOptions } from './line-series';
 import { AreaSeries, AreaSeriesOptions } from './area-series';
 import { HeikenAshiSeries, HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
+import { StyledSeries, StyledSeriesOptions } from '../series/styled-series';
+import { ChartStyleId } from '../renderers/chart-style-helpers';
 import { Delegate } from '../helpers/delegate';
 import { displaySymbol, exchangeAlias } from '../helpers/display-aliases';
 import { FONT_SANS } from '../helpers/fonts';
@@ -353,6 +355,12 @@ export class ChartModel {
 
     addHeikenAshiSeries(options?: Partial<HeikenAshiSeriesOptions>): HeikenAshiSeries {
         const series = new HeikenAshiSeries(this, options);
+        this._addSeries(series);
+        return series;
+    }
+
+    addStyledSeries(style: ChartStyleId, options?: Partial<StyledSeriesOptions>): StyledSeries {
+        const series = new StyledSeries(style, options);
         this._addSeries(series);
         return series;
     }
