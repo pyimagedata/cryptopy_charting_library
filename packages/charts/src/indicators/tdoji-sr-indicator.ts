@@ -57,9 +57,6 @@ const defaultTdojiSROptions: Partial<TdojiSRIndicatorOptions> = {
 };
 
 export class TdojiSRIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
-
     private _srOptions: TdojiSRIndicatorOptions;
     private _levels: SRLevel[] = [];
     private _referencePrice: number | null = null;
@@ -68,7 +65,7 @@ export class TdojiSRIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteTdojiSR>('tdoji-sr', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'db');
 
     constructor(options: Partial<TdojiSRIndicatorOptions> = {}) {
         const mergedOptions = { ...defaultTdojiSROptions, ...options };

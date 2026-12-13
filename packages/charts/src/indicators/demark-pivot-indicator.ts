@@ -9,6 +9,7 @@ import {
 import { IndicatorSettingsConfig } from '../gui/indicator_settings/base/types';
 import { RemoteCompute, RemoteContext, accessNoticeText, drawAccessNotice, timeIndexMap } from './remote-compute';
 import { t } from '../helpers/translations';
+import type { IndicatorLegendInfo } from './legend-info';
 
 // Pivot seviyeleri ve OBV backend'de hesaplanır (bkz. remote-compute.ts); burada yalnızca çizilir.
 interface PivotLevels {
@@ -115,17 +116,15 @@ const PIVOT_LEVELS = [
 const DATA_VALUE_COUNT = 32;
 
 export class DeMarkPivotIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
-
     private _pivotOptions: DeMarkPivotIndicatorOptions;
     private _raw: RemoteDeMark | null = null;
+    private _onBricks = false;
     private _obvIndex: Map<number, number> = new Map();
     private readonly _remote = new RemoteCompute<RemoteDeMark>('demark-pivot', (raw) => {
         this._raw = raw;
         this._obvIndex = raw?.obv ? timeIndexMap(raw.obv.times) : new Map();
         this._rebuild();
-    });
+    }, 'db');
 
     constructor(options: Partial<DeMarkPivotIndicatorOptions> = {}) {
         const mergedOptions = { ...defaultOptions, ...options };
@@ -187,6 +186,18 @@ export class DeMarkPivotIndicator extends OverlayIndicator {
 
     setContext(ctx: RemoteContext): void {
         this._remote.setContext(ctx);
+        // OBV is matched to bars by time: not available on Renko / Line Break (pivots are matched by period key and stay)
+        const onBricks = !!ctx.chartSig;
+        if (onBricks !== this._onBricks) {
+            this._onBricks = onBricks;
+            if (this._sourceData.length > 0) this._rebuild();
+            this._dataChanged.fire();
+        }
+    }
+
+    getLegendInfo(index?: number | null): IndicatorLegendInfo {
+        const info = super.getLegendInfo(index);
+        return this._onBricks && this._pivotOptions.showObv ? { ...info, note: t('OBV is not available on this chart type') } : info;
     }
 
     setSettingValue(key: string, value: any): boolean {
@@ -428,7 +439,7 @@ export class DeMarkPivotIndicator extends OverlayIndicator {
     }
 
     private _applyObv(sourceData: BarData[]): void {
-        const obv = this._raw?.obv;
+        const obv = this._onBricks ? undefined : this._raw?.obv;
         for (let i = 0; i < sourceData.length; i++) {
             const j = obv ? this._obvIndex.get(toUnixMilliseconds(sourceData[i].time)) : undefined;
             const values = this._data[i].values!;

@@ -31,6 +31,8 @@ export interface IndicatorLegendInfo {
     busy?: boolean;
     /** Tooltip text of the bell badge shown when the last bar fired alert() events */
     alert?: string;
+    /** Small grey note after the title (e.g. a part of the indicator is unavailable on this chart type) */
+    note?: string;
 }
 
 /** Glyph TradingView shows when a plot has no value on the bar */

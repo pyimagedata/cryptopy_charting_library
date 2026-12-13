@@ -66,8 +66,8 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class BobbinIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _bOptions: BobbinIndicatorOptions;
     private _bobbins: Bobbin[] = [];
@@ -75,7 +75,7 @@ export class BobbinIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<{ bobbins: RemoteBobbin[] }>('bobbin', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<BobbinIndicatorOptions> = {}) {
         const merged = { ...defaultBobbinOptions, ...options };
@@ -109,7 +109,7 @@ export class BobbinIndicator extends OverlayIndicator {
                 scoreThreshold: this._bOptions.scoreThreshold,
                 rightExtend: this._bOptions.rightExtend,
             },
-            () => this._dataChanged.fire()
+            () => this._dataChanged.fire(), sourceData
         );
         this._rebuild();
     }

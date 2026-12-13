@@ -104,8 +104,8 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class EqHLIndicatorV2 extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _eOptions: EqHLIndicatorV2Options;
     private _levels: EqLevel[] = [];
@@ -113,7 +113,7 @@ export class EqHLIndicatorV2 extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteEqHL>('eqhl-v2', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<EqHLIndicatorV2Options> = {}) {
         const merged = { ...defaultEqHLOptions, ...options };
@@ -156,7 +156,7 @@ export class EqHLIndicatorV2 extends OverlayIndicator {
         this._sourceData = sourceData;
         const params: Record<string, unknown> = {};
         for (const key of ALGO_KEYS) params[key] = this._eOptions[key];
-        this._remote.request(params, () => this._dataChanged.fire());
+        this._remote.request(params, () => this._dataChanged.fire(), sourceData);
         this._rebuild();
     }
 

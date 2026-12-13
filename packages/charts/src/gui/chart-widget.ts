@@ -1442,7 +1442,7 @@ export class ChartWidget implements Disposable {
         const chartSig = this.getChartSignature();
         const timeBased = !this.isNonTimeChart();
         for (const ind of this._indicatorManager.allIndicators) {
-            const withCtx = ind as unknown as { setContext?: (c: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string }) => void };
+            const withCtx = ind as unknown as { setContext?: (c: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string; tfMs?: number }) => void };
             ind.setTimeframe(this._model.timeframe);
             ind.setChartTimeBased(timeBased); // server-matched-by-time indicators are suspended on bricks
             withCtx.setContext?.({
@@ -1451,6 +1451,7 @@ export class ChartWidget implements Disposable {
                 exchange: this._currentExchange || this._model.exchange,
                 end,
                 chartSig,
+                tfMs: this._parseTimeframeToMs(this._model.timeframe),
             });
         }
     }

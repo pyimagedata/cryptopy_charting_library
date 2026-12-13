@@ -59,8 +59,8 @@ const defaultTrendlineOptions: Partial<ZigZagTrendlineIndicatorOptions> = {
 };
 
 export class ZigZagTrendlineIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _trendlineOptions: ZigZagTrendlineIndicatorOptions;
     private _lines: TrendlineCandidate[] = [];
@@ -68,7 +68,7 @@ export class ZigZagTrendlineIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteTrendlines>('zigzag-trendline', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<ZigZagTrendlineIndicatorOptions> = {}) {
         const normalizedOptions = _normalizeLegacyTrendlineColors(options);
@@ -137,7 +137,7 @@ export class ZigZagTrendlineIndicator extends OverlayIndicator {
         const o = this._trendlineOptions;
         this._remote.request(
             { period: o.period, pivotCount: o.pivotCount, showHistory: o.showHistory },
-            () => this._dataChanged.fire()
+            () => this._dataChanged.fire(), sourceData
         );
         this._rebuild();
     }

@@ -56,8 +56,8 @@ const defaultABCDPatternIndicatorOptions: Partial<ABCDPatternIndicatorOptions> =
 };
 
 export class ABCDPatternIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _abcdOptions: ABCDPatternIndicatorOptions;
     private _patterns: ABCDPattern[] = [];
@@ -65,7 +65,7 @@ export class ABCDPatternIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteABCD>('abcd-pattern', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<ABCDPatternIndicatorOptions> = {}) {
         const mergedOptions = { ...defaultABCDPatternIndicatorOptions, ...options };
@@ -126,7 +126,7 @@ export class ABCDPatternIndicator extends OverlayIndicator {
 
     calculate(sourceData: BarData[]): void {
         this._sourceData = sourceData;
-        this._remote.request({ period: this._abcdOptions.period }, () => this._dataChanged.fire());
+        this._remote.request({ period: this._abcdOptions.period }, () => this._dataChanged.fire(), sourceData);
         this._rebuild();
     }
 

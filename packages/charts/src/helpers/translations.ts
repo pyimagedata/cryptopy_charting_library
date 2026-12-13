@@ -901,6 +901,7 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
         'Low Trendline Color': 'Alt trend çizgisi rengi',
         'Hidden on this timeframe': 'Bu zaman diliminde gizli',
         'Not available on this chart type': 'Bu grafik türünde kullanılamaz',
+        'OBV is not available on this chart type': 'OBV bu grafik türünde yok',
         'Box size is too small for this price range: increase it': 'Kutu boyutu bu fiyat aralığı için çok küçük: artırın',
         'Box size is not valid: set a box size / ATR length / percentage': 'Kutu boyutu geçersiz: kutu boyutu / ATR uzunluğu / yüzde değerini ayarlayın',
         'Too many bricks: only the newest are shown': 'Çok fazla kutu: yalnızca en yeniler gösteriliyor',

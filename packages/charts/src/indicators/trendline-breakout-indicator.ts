@@ -71,8 +71,8 @@ const defaults: Partial<TrendlineBreakoutIndicatorOptions> = {
 };
 
 export class TrendlineBreakoutIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _optionsEx: TrendlineBreakoutIndicatorOptions;
     private _matches: TrendlineBreakoutMatch[] = [];
@@ -80,7 +80,7 @@ export class TrendlineBreakoutIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteBreakouts>('trendline-breakout', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<TrendlineBreakoutIndicatorOptions> = {}) {
         const merged = { ...defaults, ...options };
@@ -166,7 +166,7 @@ export class TrendlineBreakoutIndicator extends OverlayIndicator {
                 showBullBreakout: o.showBullBreakout,
                 showBearBreakdown: o.showBearBreakdown,
             },
-            () => this._dataChanged.fire()
+            () => this._dataChanged.fire(), sourceData
         );
         this._rebuild();
     }

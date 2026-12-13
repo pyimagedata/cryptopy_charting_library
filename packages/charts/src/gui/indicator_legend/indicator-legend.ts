@@ -128,7 +128,7 @@ export class IndicatorLegendList {
 
         const signature = [
             theme, getCurrentLanguage(), collapsed ? 'c' : 'e', toggleShown ? 't' : '-',
-            ...indicators.map((ind, i) => `${ind.id}|${ind.visible ? 1 : 0}|${ind.hiddenByInterval ? 1 : 0}|${ind.blockedByChartType ? 1 : 0}|${infos[i].title}|${infos[i].params.join(' ')}|${infos[i].error ?? ''}|${infos[i].errorDetail ?? ''}|${infos[i].busy ? 1 : 0}|${infos[i].alert ?? ''}`),
+            ...indicators.map((ind, i) => `${ind.id}|${ind.visible ? 1 : 0}|${ind.hiddenByInterval ? 1 : 0}|${ind.blockedByChartType ? 1 : 0}|${infos[i].title}|${infos[i].params.join(' ')}|${infos[i].error ?? ''}|${infos[i].errorDetail ?? ''}|${infos[i].busy ? 1 : 0}|${infos[i].note ?? ''}|${infos[i].alert ?? ''}`),
         ].join('\n');
 
         if (signature !== this._signature) {
@@ -247,6 +247,12 @@ export class IndicatorLegendList {
             note.className = 'tvl-params';
             note.dataset.note = 'chart-type';
             note.textContent = t('Not available on this chart type');
+            row.appendChild(note);
+        }
+        if (info.note) {
+            const note = document.createElement('span');
+            note.className = 'tvl-params';
+            note.textContent = info.note;
             row.appendChild(note);
         }
         if (info.busy) {

@@ -47,8 +47,8 @@ interface RemoteTdoji {
 }
 
 export class TdojiOscillatorIndicator extends PanelIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _tdojiOptions: TdojiOscillatorOptions;
     private _lineColors: string[] = [];
@@ -58,7 +58,7 @@ export class TdojiOscillatorIndicator extends PanelIndicator {
         this._raw = raw;
         this._rawIndex = raw ? timeIndexMap(raw.times) : new Map();
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<TdojiOscillatorOptions> = {}) {
         const mergedOptions = { ...defaultTdojiOscillatorOptions, ...options };
@@ -120,7 +120,7 @@ export class TdojiOscillatorIndicator extends PanelIndicator {
                 slopeLength: this._tdojiOptions.slopeLength,
                 signalLength: this._tdojiOptions.signalLength,
             },
-            () => this._dataChanged.fire()
+            () => this._dataChanged.fire(), sourceData
         );
         this._rebuild();
     }

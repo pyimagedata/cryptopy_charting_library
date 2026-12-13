@@ -72,8 +72,8 @@ const defaults: Partial<HarmonicPatternIndicatorOptions> = {
 };
 
 export class HarmonicPatternIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _optionsEx: HarmonicPatternIndicatorOptions;
     private _patterns: HarmonicPattern[] = [];
@@ -81,7 +81,7 @@ export class HarmonicPatternIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteHarmonic>('harmonic-patterns', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<HarmonicPatternIndicatorOptions> = {}) {
         const merged = { ...defaults, ...options };
@@ -159,7 +159,7 @@ export class HarmonicPatternIndicator extends OverlayIndicator {
                 showSignals: o.showSignals,
                 strongSignal: o.strongSignal,
             },
-            () => this._dataChanged.fire()
+            () => this._dataChanged.fire(), sourceData
         );
         this._rebuild();
     }

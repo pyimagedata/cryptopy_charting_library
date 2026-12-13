@@ -108,8 +108,8 @@ const defaults: Partial<ChartPatternsIndicatorOptions> = {
 };
 
 export class ChartPatternsIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _optionsEx: ChartPatternsIndicatorOptions;
     private _patterns: ChartPatternMatch[] = [];
@@ -117,7 +117,7 @@ export class ChartPatternsIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteChartPatterns>('chart-patterns', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<ChartPatternsIndicatorOptions> = {}) {
         const merged = { ...defaults, ...options };
@@ -205,7 +205,7 @@ export class ChartPatternsIndicator extends OverlayIndicator {
         this._sourceData = sourceData;
         const params: Record<string, unknown> = {};
         for (const key of ALGO_KEYS) params[key] = this._optionsEx[key];
-        this._remote.request(params, () => this._dataChanged.fire());
+        this._remote.request(params, () => this._dataChanged.fire(), sourceData);
         this._rebuild();
     }
 

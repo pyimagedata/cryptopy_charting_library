@@ -12,6 +12,9 @@ import { setEvoScriptRunner } from '../src/indicators/evo-script-core';
 import { sentKey } from '../src/alerts/script-alert-logic';
 import { LiquidationsIndicator } from '../src/indicators/liquidations-indicator';
 import { EMAIndicator } from '../src/indicators/ema-indicator';
+import { ZigZagIndicator } from '../src/indicators/zigzag-indicator';
+import { JudasSwingIndicator } from '../src/indicators/judas-swing-indicator';
+import { RemoteIndicators } from '../src/indicators/remote-compute';
 import type { BarData } from '../src/model/data';
 
 let passed = 0;
@@ -181,6 +184,22 @@ await test('blockedByChartType makes shown false without changing visible', () =
     const ema = new EMAIndicator();
     ema.setChartTimeBased(false);
     assert.equal(ema.blockedByChartType, false, 'time-agnostic indicators are not blocked');
+});
+
+await test('ZigZag (bars mode) is blocked until the host supports bars; Judas Swing stays blocked', () => {
+    try {
+        RemoteIndicators.supportsBars = false;
+        const zz = new ZigZagIndicator();
+        zz.setChartTimeBased(false);
+        assert.equal(zz.blockedByChartType, true);
+        RemoteIndicators.supportsBars = true;
+        const zz2 = new ZigZagIndicator();
+        zz2.setChartTimeBased(false);
+        assert.equal(zz2.blockedByChartType, false, 'unblocked when supportsBars');
+        const judas = new JudasSwingIndicator();
+        judas.setChartTimeBased(false);
+        assert.equal(judas.blockedByChartType, true, 'Judas stays blocked');
+    } finally { RemoteIndicators.supportsBars = false; }
 });
 
 await test('replay start inside the first atrLength bars: ATR box falls back to a partial window, chart not blank', async () => {

@@ -36,8 +36,8 @@ const defaultZigZagIndicatorOptions: Partial<ZigZagIndicatorOptions> = {
 };
 
 export class ZigZagIndicator extends OverlayIndicator {
-    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
-    protected requiresTimeBars(): boolean { return true; }
+    /** Bricks are sent to the backend (bars mode); suspended on Renko / Line Break until the host supports it */
+    protected requiresTimeBars(): boolean { return this._remote.blocksBricks; }
 
     private _zigZagOptions: ZigZagIndicatorOptions;
     private _points: ZigZagPoint[] = [];
@@ -45,7 +45,7 @@ export class ZigZagIndicator extends OverlayIndicator {
     private readonly _remote = new RemoteCompute<RemoteZigZag>('zigzag', (raw) => {
         this._raw = raw;
         this._rebuild();
-    });
+    }, 'bars');
 
     constructor(options: Partial<ZigZagIndicatorOptions> = {}) {
         const mergedOptions = { ...defaultZigZagIndicatorOptions, ...options };
@@ -103,7 +103,7 @@ export class ZigZagIndicator extends OverlayIndicator {
 
     calculate(sourceData: BarData[]): void {
         this._sourceData = sourceData;
-        this._remote.request({ period: this._zigZagOptions.period }, () => this._dataChanged.fire());
+        this._remote.request({ period: this._zigZagOptions.period }, () => this._dataChanged.fire(), sourceData);
         this._rebuild();
     }
 
