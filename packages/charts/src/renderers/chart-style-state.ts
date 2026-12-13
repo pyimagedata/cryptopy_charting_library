@@ -1,13 +1,14 @@
 // Pure (DOM-free) persisted chart style state: schema, defensive normalisation, settings rows.
 import { ChartTypeId, allChartTypeIds } from './chart-style-helpers';
+import { normalizeDerivedBlob } from '../series/derived/derived-settings';
 
 export type StyleValue = string | number | boolean;
 export type StyleOptions = Record<string, StyleValue>;
 
 /**
  * Persisted per-chart style. `styles` holds the option overrides of each chart type the user changed.
- * `derived` is reserved for later derived chart types (renko, kagi, ...) and is carried through untouched
- * (plain JSON objects only) so a newer layout survives a round trip through this version.
+ * `derived` holds the settings of the derived chart types: { renko, lineBreak } are validated, any other member
+ * (later types) is carried through untouched (plain JSON objects only) so a newer layout survives a round trip.
  */
 export interface ChartStyleState {
     type: ChartTypeId;
@@ -38,6 +39,8 @@ export const STYLE_SCHEMA: Record<ChartTypeId, Record<string, FieldSpec>> = {
     },
     'step-line': { lineColor: 'color', lineWidth: { min: 1, max: 6 } },
     'line-markers': { lineColor: 'color', lineWidth: { min: 1, max: 6 } },
+    'renko': { ...UPDOWN, borderVisible: 'bool' },
+    'line-break': { ...UPDOWN, borderVisible: 'bool' },
     'hlc-area': {
         ...UPDOWN, lineColor: 'color', lineWidth: { min: 1, max: 6 }, topFillColor: 'color', bottomFillColor: 'color',
     },
@@ -89,7 +92,7 @@ export function normalizeChartStyleState(raw: unknown, fallbackType: unknown = '
     if (typeof obj.derived === 'object' && obj.derived !== null && !Array.isArray(obj.derived)) {
         try {
             const json = JSON.stringify(obj.derived);
-            if (json.length <= MAX_DERIVED_JSON) state.derived = JSON.parse(json); // oversized blobs are dropped
+            if (json.length <= MAX_DERIVED_JSON) state.derived = normalizeDerivedBlob(JSON.parse(json)); // oversized blobs are dropped
         } catch { /* not serialisable: drop */ }
     }
     return state;
@@ -159,6 +162,8 @@ export const STYLE_ROWS: Partial<Record<ChartTypeId, StyleRow[]>> = {
         { kind: 'color', label: 'Bottom fill', key: 'bottomFillColor', fill: true },
         LINE_W,
     ],
+    'renko': [{ kind: 'updown', label: 'Up / down colors', up: 'upColor', down: 'downColor' }, { kind: 'bool', label: 'Borders', key: 'borderVisible' }],
+    'line-break': [{ kind: 'updown', label: 'Up / down colors', up: 'upColor', down: 'downColor' }, { kind: 'bool', label: 'Borders', key: 'borderVisible' }],
     'hlc-area': [
         { kind: 'updown', label: 'High / low lines', up: 'upColor', down: 'downColor' },
         { kind: 'color', label: 'Close line', key: 'lineColor' },

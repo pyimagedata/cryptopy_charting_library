@@ -1,0 +1,37 @@
+{
+  "note": "bars: number = close-only bar, or [open,high,low,close]. expect: [open, close, srcIndex]. Hand computed, box 1 unless stated.",
+  "cases": [
+    { "name": "multi-brick bar", "bars": [10.5, 13.2], "settings": { "boxMethod": "traditional", "boxSize": 1, "source": "close" },
+      "expect": [[10,11,1],[11,12,1],[12,13,1]], "first": [-1, 0] },
+    { "name": "reversal 1", "bars": [10.2,12.5,10,9,13], "settings": { "boxMethod": "traditional", "boxSize": 1, "reversal": 1, "source": "close" },
+      "expect": [[10,11,1],[11,12,1],[12,11,2],[11,10,2],[10,9,3],[9,10,4],[10,11,4],[11,12,4],[12,13,4]], "first": [-1,0,2,4,5] },
+    { "name": "reversal 2", "bars": [10.2,12.5,10,9,13], "settings": { "boxMethod": "traditional", "boxSize": 1, "reversal": 2, "source": "close" },
+      "expect": [[10,11,1],[11,12,1],[11,10,2],[10,9,3],[10,11,4],[11,12,4],[12,13,4]], "first": [-1,0,2,3,4] },
+    { "name": "reversal 3", "bars": [10.2,12.5,10,9,13], "settings": { "boxMethod": "traditional", "boxSize": 1, "reversal": 3, "source": "close" },
+      "expect": [[10,11,1],[11,12,1],[10,9,3],[11,12,4],[12,13,4]], "first": [-1,0,-1,2,3] },
+    { "name": "HL order: close>=open, low first", "bars": [10.2,12.5,[12.2,12.9,10.0,12.8]], "settings": { "boxMethod": "traditional", "boxSize": 1, "source": "hl" },
+      "expect": [[10,11,1],[11,12,1],[11,10,2],[11,12,2]] },
+    { "name": "HL order: close<open, high first", "bars": [10.2,12.5,[12.8,12.9,10.0,12.2]], "settings": { "boxMethod": "traditional", "boxSize": 1, "source": "hl" },
+      "expect": [[10,11,1],[11,12,1],[11,10,2]] },
+    { "name": "atr frozen at atrEndIdx 2 (box 2.5)", "bars": [[11,12,10,11],[11,13,11,12],[13,15,12,14],[14,14,13,13]],
+      "settings": { "boxMethod": "atr", "atrLength": 2, "source": "close" }, "opts": { "atrEndIdx": 2 }, "box": 2.5,
+      "expect": [[10,12.5,2]] },
+    { "name": "atr default end (box 1.75)", "bars": [[11,12,10,11],[11,13,11,12],[13,15,12,14],[14,14,13,13]],
+      "settings": { "boxMethod": "atr", "atrLength": 2, "source": "close" }, "box": 1.75,
+      "expect": [[10.5,12.25,2],[12.25,14,2]] },
+    { "name": "percentage box (10% of last close 20 = 2)", "bars": [11,13,20], "settings": { "boxMethod": "percentage", "percent": 10, "source": "close" }, "box": 2,
+      "expect": [[10,12,1],[12,14,2],[14,16,2],[16,18,2],[18,20,2]] }
+  ],
+  "wicks": {
+    "bars": [10.2, 9.6, 11.0, 12.4, 10.0],
+    "settings": { "boxMethod": "traditional", "boxSize": 1, "source": "close", "wicks": true },
+    "expect": [[10,11,2],[11,12,3],[11,10,4]],
+    "wickHigh": [null, null, 12.4],
+    "wickLow": [9.6, 11, null]
+  },
+  "atr": {
+    "bars": [[11,12,10,11],[11,13,11,12],[13,15,12,14],[14,14,13,13]],
+    "length": 2,
+    "values": [null, 2, 2.5, 1.75]
+  }
+}

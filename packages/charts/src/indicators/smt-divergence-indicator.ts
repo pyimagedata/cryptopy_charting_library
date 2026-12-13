@@ -83,6 +83,9 @@ const COMPARE_OPTIONS = ['GC1', 'SI1', 'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', '
     'USDCHF', 'USDCAD', 'USDJPY', 'USOIL', 'UKOIL', 'BTCUSDT', 'ETHUSDT', 'DXY', 'SPX500', 'NAS100'];
 
 export class SMTDivergenceIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _smtOptions: SMTDivergenceIndicatorOptions;
     private _lines: SmtLine[] = [];
     private _raw: RemoteSmt | null = null;

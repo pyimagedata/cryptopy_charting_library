@@ -6,12 +6,20 @@ export const CHART_TYPE_GROUPS = [
     ['line', 'line-markers', 'step-line'],
     ['area', 'hlc-area', 'baseline'],
     ['columns', 'high-low'],
+    ['renko', 'line-break'],
 ] as const;
 
 export type ChartTypeId = typeof CHART_TYPE_GROUPS[number][number];
 
+/** Chart types whose bars are derived from the source bars (display bars do not map 1:1: DerivedBarSeries) */
+export type DerivedTypeId = 'renko' | 'line-break';
+
+export function isDerivedTypeId(v: string): v is DerivedTypeId {
+    return v === 'renko' || v === 'line-break';
+}
+
 /** Chart types drawn by the style-aware series (the others have their own series classes). */
-export type ChartStyleId = Exclude<ChartTypeId, 'candles' | 'line' | 'area' | 'heiken-ashi'>;
+export type ChartStyleId = Exclude<ChartTypeId, 'candles' | 'line' | 'area' | 'heiken-ashi' | DerivedTypeId>;
 
 export const CHART_STYLE_IDS: readonly ChartStyleId[] = [
     'bars', 'hollow-candles', 'columns', 'high-low', 'baseline', 'step-line', 'line-markers', 'hlc-area',

@@ -137,16 +137,17 @@ test('ChartType list: unique ids, menu order, every style id has a renderer', ()
         'line', 'line-markers', 'step-line',
         'area', 'hlc-area', 'baseline',
         'columns', 'high-low',
+        'renko', 'line-break',
     ]);
     assert.equal(new Set(all).size, all.length);
-    assert.equal(CHART_TYPE_GROUPS.length, 4);
+    assert.equal(CHART_TYPE_GROUPS.length, 5);
     for (const id of CHART_STYLE_IDS) {
         assert.ok(all.includes(id), id);
         assert.ok(isChartStyleId(id));
         assert.ok(createStyleRenderer(new StyledSeries(id)));
     }
-    assert.equal(CHART_STYLE_IDS.length + 4, all.length);
-    for (const id of ['candles', 'line', 'area', 'heiken-ashi']) assert.ok(!isChartStyleId(id));
+    assert.equal(CHART_STYLE_IDS.length + 4 + 2, all.length); // + candles/line/area/heiken-ashi + renko/line-break
+    for (const id of ['candles', 'line', 'area', 'heiken-ashi', 'renko', 'line-break']) assert.ok(!isChartStyleId(id));
 });
 
 test('barColor override is exposed through the renderer interface', () => {
@@ -218,7 +219,7 @@ test('chart style state: round trip keeps valid options and drops unknown keys /
             bogus: { upColor: '#fff' },
             columns: 'nope',
         },
-        derived: { renko: { box: 5 } },
+        derived: { kagi: { box: 5 } },
     };
     const n = normalizeChartStyleState(input);
     assert.equal(n.type, 'baseline');
@@ -228,7 +229,7 @@ test('chart style state: round trip keeps valid options and drops unknown keys /
     assert.deepEqual(n.styles['heiken-ashi'], { upColor: '#0f0' });
     assert.equal((n.styles as any).bogus, undefined);
     assert.equal(n.styles.columns, undefined);
-    assert.deepEqual(n.derived, { renko: { box: 5 } });
+    assert.deepEqual(n.derived, { kagi: { box: 5 } }); // unknown (later) derived members are carried through
     // JSON round trip is stable
     assert.deepEqual(normalizeChartStyleState(JSON.parse(JSON.stringify(n))), n);
 });

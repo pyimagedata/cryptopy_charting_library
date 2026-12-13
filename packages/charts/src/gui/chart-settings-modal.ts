@@ -3,6 +3,12 @@ import { HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { ThemeType } from '../helpers/themes';
 import { t, onLanguageChange, getCurrentLanguage } from '../helpers/translations';
 import { ChartTypeId } from '../renderers/chart-style-helpers';
+import type { RenkoSettings } from '../series/derived/renko';
+import type { LineBreakSettings } from '../series/derived/line-break';
+import {
+    normalizeRenkoSettings, normalizeLineBreakSettings, RENKO_ATR_MIN, RENKO_ATR_MAX, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX,
+    RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, LINE_BREAK_LINES_MIN, LINE_BREAK_LINES_MAX,
+} from '../series/derived/derived-settings';
 import { StyleOptions, STYLE_ROWS, StyleRow, toHexColor, colorAlpha, hexWithAlpha } from '../renderers/chart-style-state';
 import { getAlertSettings, setAlertSetting, AlertSettingKey } from '../alerts/alert-settings';
 import { CanvasChartApi, CanvasSnapshot, buildCanvasTab, restoreCanvas, snapshotCanvas } from './chart_settings/canvas-tab';
@@ -419,6 +425,111 @@ export class ChartSettingsModal {
         this.show();
     }
 
+    /**
+     * Symbol tab of Renko / Line Break: appearance rows + the derivation settings. `onLive(style, renko, lineBreak)`
+     * on every change (live apply), `onCommit` on OK, Cancel / close calls `onRestore()`.
+     * `suggestBox()` gives the current ATR-based brick size used to prefill "Traditional" when no box size is set.
+     */
+    showDerivedStyle(
+        type: 'renko' | 'line-break',
+        initialStyle: StyleOptions,
+        initialRenko: RenkoSettings,
+        initialLineBreak: LineBreakSettings,
+        suggestBox: () => number | null,
+        onLive: (style: StyleOptions, renko: RenkoSettings, lineBreak: Required<LineBreakSettings>) => void,
+        onCommit: () => void,
+        onRestore: () => void,
+    ): void {
+        const style: StyleOptions = { ...initialStyle };
+        let renko: RenkoSettings = normalizeRenkoSettings(initialRenko);
+        let lineBreak = normalizeLineBreakSettings(initialLineBreak);
+        const rows: StyleRow[] = STYLE_ROWS[type] ?? [];
+        const title = this._styleTitle(type);
+        this._activeTab = 'symbol';
+        const emit = () => onLive({ ...style }, { ...renko }, { ...lineBreak });
+        this._pendingApply = () => { emit(); onCommit(); };
+        this._styleRevert = () => onRestore();
+        const setStyle = (key: string, value: string | number | boolean) => { style[key] = value; emit(); };
+        const patchRenko = (p: Partial<RenkoSettings>, rerender = false) => {
+            renko = normalizeRenkoSettings({ ...renko, ...p });
+            emit();
+            if (rerender) this._renderContent?.();
+        };
+        this._renderContent = () => {
+            if (this._activeTab !== 'symbol') {
+                this._renderPlaceholder();
+                return;
+            }
+            this._content.innerHTML = '';
+            this._content.appendChild(this._createSectionTitle(title));
+            for (const row of rows) this._content.appendChild(this._createStyleRow(row, style, setStyle));
+            if (type === 'line-break') {
+                this._content.appendChild(this._createSectionTitle(t('LINES')));
+                this._content.appendChild(this._createNumberRow(t('Number of lines'), lineBreak.lines, LINE_BREAK_LINES_MIN, LINE_BREAK_LINES_MAX, 1, (v) => {
+                    lineBreak = normalizeLineBreakSettings({ lines: v });
+                    emit();
+                }));
+                return;
+            }
+            this._content.appendChild(this._createSectionTitle(t('BRICKS')));
+            const methods: Array<[RenkoSettings['boxMethod'], string]> = [['atr', t('ATR')], ['traditional', t('Traditional')], ['percentage', t('Percentage')]];
+            this._content.appendChild(this._createChoiceRow(t('Box size method'), methods, renko.boxMethod, (v) => {
+                const p: Partial<RenkoSettings> = { boxMethod: v };
+                if (v === 'traditional' && renko.boxSize === undefined) {
+                    const hint = suggestBox();
+                    if (hint !== null && hint > 0) p.boxSize = hint;
+                }
+                patchRenko(p, true);
+            }));
+            if (renko.boxMethod === 'traditional') {
+                this._content.appendChild(this._createNumberRow(t('Box size'), renko.boxSize ?? 0, 0, 1e12, 'any', (v) => { if (v > 0) patchRenko({ boxSize: v }); }));
+            } else if (renko.boxMethod === 'atr') {
+                this._content.appendChild(this._createNumberRow(t('ATR length'), renko.atrLength ?? 14, RENKO_ATR_MIN, RENKO_ATR_MAX, 1, (v) => patchRenko({ atrLength: v })));
+            } else {
+                this._content.appendChild(this._createNumberRow(t('Percent'), renko.percent ?? 1, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX, 'any', (v) => patchRenko({ percent: v })));
+            }
+            const sources: Array<[RenkoSettings['source'], string]> = [['close', t('Close')], ['hl', t('High-Low source')]];
+            this._content.appendChild(this._createChoiceRow(t('Source'), sources, renko.source, (v) => patchRenko({ source: v })));
+            this._content.appendChild(this._createNumberRow(t('Reversal (boxes)'), renko.reversal ?? 2, RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, 1, (v) => patchRenko({ reversal: v })));
+            this._content.appendChild(this._createStyleRow({ kind: 'bool', label: 'Wicks', key: 'wicks' }, { wicks: renko.wicks === true }, (_k, v) => patchRenko({ wicks: v === true })));
+        };
+        this._updateSidebarState();
+        this._renderContent();
+        this.show();
+    }
+
+    private _createChoiceRow<T extends string>(label: string, options: Array<[T, string]>, value: T, onChange: (v: T) => void): HTMLElement {
+        const row = this._createSelectRow(label, options.map(([, text]) => text), options.find(([v]) => v === value)?.[1] ?? options[0][1]);
+        const select = row.querySelector('select') as HTMLSelectElement;
+        select.addEventListener('change', () => {
+            const hit = options.find(([, text]) => text === select.value);
+            if (hit) onChange(hit[0]);
+        });
+        return row;
+    }
+
+    private _createNumberRow(label: string, value: number, min: number, max: number, step: number | 'any', onChange: (v: number) => void): HTMLElement {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display: grid; grid-template-columns: 206px 120px; align-items: center; gap: 10px; margin-top: 12px;';
+        const l = document.createElement('div');
+        l.textContent = label;
+        l.style.cssText = 'font-size: 16px; line-height: 1.2;';
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = String(min);
+        input.max = String(max);
+        input.step = String(step);
+        input.value = String(value);
+        input.style.cssText = this._selectStyle() + 'min-width: 0; width: 100px;';
+        input.addEventListener('input', () => {
+            const v = Number(input.value);
+            if (input.value !== '' && Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
+        });
+        wrap.appendChild(l);
+        wrap.appendChild(input);
+        return wrap;
+    }
+
     /** Closes the series-style dialog as Cancel if it is open (chart type switched / series rebuilt underneath it) */
     closeSeriesStyle(): void {
         if (this._styleRevert) this.hide();
@@ -429,6 +540,7 @@ export class ChartSettingsModal {
             'bars': 'Bars', 'candles': 'Candlestick', 'hollow-candles': 'Hollow candles', 'heiken-ashi': 'Heiken Ashi',
             'line': 'Line', 'line-markers': 'Line with markers', 'step-line': 'Step line', 'area': 'Area',
             'hlc-area': 'HLC area', 'baseline': 'Baseline', 'columns': 'Columns', 'high-low': 'High-Low',
+            'renko': 'Renko', 'line-break': 'Line break',
         };
         return t(names[type]).toLocaleUpperCase(getCurrentLanguage());
     }

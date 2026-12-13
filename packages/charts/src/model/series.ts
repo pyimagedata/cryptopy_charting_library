@@ -70,6 +70,39 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
         return this._data;
     }
 
+    /**
+     * What is drawn / autoscaled / fed to indicators. Raw data by default; derived series (Heikin-Ashi,
+     * later Renko etc.) override it. Always in step with `data`: derived series resync lazily (memoised).
+     */
+    get displayData(): readonly TData[] {
+        return this._data;
+    }
+
+    /** Source (raw) bar index that display bar `displayIdx` was built from. Identity by default. */
+    sourceIndexOf(displayIdx: number): number {
+        return displayIdx;
+    }
+
+    /**
+     * Recompute derived data after the raw data changed (also when it was mutated in place, bypassing
+     * setData). No-op by default. Overrides memoise on (length, first time, last bar OHLCV, settings) so
+     * the call is cheap when nothing changed.
+     */
+    syncDerived(): void { }
+
+    /** True when display bar i is built from exactly source bar i (all time-based types incl. Heikin-Ashi); false for Renko etc. */
+    get isOneToOne(): boolean {
+        return true;
+    }
+
+    /** Bumped on every recompute of derived display data (0 forever for raw-backed series); lets caches notice rebuilds. */
+    get derivedVersion(): number {
+        return 0;
+    }
+
+    /** Force the next syncDerived to recompute display data from raw index `fromIndex` (default: everything). */
+    invalidateDerived(_fromIndex: number = 0): void { }
+
     get options(): Readonly<SeriesOptionsBase> {
         return this._options;
     }
@@ -112,6 +145,8 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
     setData(data: TData[]): void {
         this._data = [...data];
         this.refreshPricePrecision();
+        this.invalidateDerived();
+        this.syncDerived();
         this._dataChanged.fire();
     }
 
@@ -124,15 +159,19 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
         const index = this._data.findIndex(d => d.time === data.time);
         if (index >= 0) {
             this._data[index] = data;
+            // anything but a last-bar replace changes bars the derived memo cannot see
+            if (index !== this._data.length - 1) this.invalidateDerived(index);
         } else {
             // Insert in sorted order
             const insertIndex = this._data.findIndex(d => d.time > data.time);
             if (insertIndex >= 0) {
                 this._data.splice(insertIndex, 0, data);
+                this.invalidateDerived(insertIndex);
             } else {
                 this._data.push(data);
             }
         }
+        this.syncDerived();
         this._dataChanged.fire();
     }
 
@@ -142,16 +181,17 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
      * Get min/max price for visible range
      */
     getPriceRange(from: number, to: number): { min: number; max: number } | null {
-        if (this._data.length === 0) return null;
+        const data = this.displayData;
+        if (data.length === 0) return null;
 
         let min = Infinity;
         let max = -Infinity;
 
         const startIndex = Math.max(0, Math.floor(from));
-        const endIndex = Math.min(this._data.length - 1, Math.ceil(to));
+        const endIndex = Math.min(data.length - 1, Math.ceil(to));
 
         for (let i = startIndex; i <= endIndex; i++) {
-            const item = this._data[i];
+            const item = data[i];
             if (isBarData(item)) {
                 min = Math.min(min, item.low);
                 max = Math.max(max, item.high);
@@ -166,13 +206,14 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
 
     /** Price range of the close (bar data) / value (line data) only; used by line-like chart types. */
     protected closeOnlyPriceRange(from: number, to: number): { min: number; max: number } | null {
-        if (this._data.length === 0) return null;
+        const data = this.displayData;
+        if (data.length === 0) return null;
         let min = Infinity;
         let max = -Infinity;
         const start = Math.max(0, Math.floor(from));
-        const end = Math.min(this._data.length - 1, Math.ceil(to));
+        const end = Math.min(data.length - 1, Math.ceil(to));
         for (let i = start; i <= end; i++) {
-            const item = this._data[i];
+            const item = data[i];
             const v = isBarData(item) ? item.close : isLineData(item) ? item.value : NaN;
             if (v < min) min = v;
             if (v > max) max = v;
@@ -192,12 +233,13 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
         to: number
     ): BarWithCoordinates[] {
         const result: BarWithCoordinates[] = [];
+        const data = this.displayData;
 
         const startIndex = Math.max(0, Math.floor(from));
-        const endIndex = Math.min(this._data.length - 1, Math.ceil(to));
+        const endIndex = Math.min(data.length - 1, Math.ceil(to));
 
         for (let i = startIndex; i <= endIndex; i++) {
-            const item = this._data[i];
+            const item = data[i];
             const x = timeScale.indexToCoordinate(i as TimePointIndex);
 
             if (isBarData(item)) {

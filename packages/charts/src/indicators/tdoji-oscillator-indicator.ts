@@ -47,6 +47,9 @@ interface RemoteTdoji {
 }
 
 export class TdojiOscillatorIndicator extends PanelIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _tdojiOptions: TdojiOscillatorOptions;
     private _lineColors: string[] = [];
     private _raw: RemoteTdoji | null = null;

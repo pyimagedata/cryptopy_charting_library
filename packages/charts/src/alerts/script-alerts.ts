@@ -72,8 +72,8 @@ function runView(core: EvoScriptCore): ScriptRunView | null {
     let liveReplay = false;
     try { liveReplay = core.alertContext?.().replay === true; } catch { /* ignore */ }
     return {
-        key: info.key, replay: info.replay || liveReplay, len: info.len, lastTime: info.lastTime, prevTime: info.prevTime,
-        lastClose: info.lastClose, prevClose: info.prevClose, forming: info.forming, barSec: info.barSec,
+        key: info.key, chartSig: info.chartSig, replay: info.replay || liveReplay, len: info.len, lastTime: info.lastTime, prevTime: info.prevTime,
+        lastClose: info.lastClose, prevClose: info.prevClose, forming: info.forming, prevProvisional: info.prevProvisional, barSec: info.barSec,
         flag: (title, bar) => { const a = out.alertFlags[title]; return !!a && bar >= 0 && bar < a.length && a[bar] === 1; },
         conditionMessage: (title) => out.alertMessages[title] ?? '',
         eventsAt: (bar) => out.alertEvents.filter((e) => e.bar === bar).map((e) => ({ message: e.message, freq: e.freq })),

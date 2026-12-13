@@ -10,7 +10,10 @@ import { LineSeries, LineSeriesOptions } from '../model/line-series';
 import { AreaSeries, AreaSeriesOptions } from '../model/area-series';
 import { HeikenAshiSeries, HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { StyledSeries, StyledSeriesOptions } from '../series/styled-series';
-import { ChartTypeId, isChartStyleId } from '../renderers/chart-style-helpers';
+import { DerivedBarSeries, DerivedBarSeriesOptions } from '../series/derived-bar-series';
+import { roundBoxSize } from '../series/derived/derived-settings';
+import { resolveRenkoBox } from '../series/derived/renko';
+import { ChartTypeId, isChartStyleId, isDerivedTypeId } from '../renderers/chart-style-helpers';
 import { ChartStyleState, StyleOptions, normalizeChartStyleState, sanitizeStyleOptions, chartTypeHasStyleRows, STYLE_SCHEMA } from '../renderers/chart-style-state';
 import { BarData, LineData } from '../model/data';
 import { PriceScale, PriceScaleMode } from '../model/price-scale';
@@ -214,6 +217,8 @@ export class ChartWidget implements Disposable {
     private _sharedToolbar: { select: (tool: string) => void; closeFlyout: () => void } | null = null;
     /** Eraser / Measure / Zoom In modes and Dot / Demonstration cursors (not drawings) */
     private readonly _interactionTools = new InteractionTools();
+    private _tsSeries: unknown = null;
+    private _tsDerivedVersion = -1;
     private _toolEnvCache: { key: string; times: number[]; precision: number } | null = null;
     private _symbolSearch: SymbolSearch | null = null;
     private _paneWidget: PaneWidget | null = null;
@@ -294,6 +299,8 @@ export class ChartWidget implements Disposable {
     // Loading overlay
     private _loadingOverlay: HTMLElement | null = null;
     private _noticeEl: HTMLElement | null = null;
+    private _derivedNoticeEl: HTMLElement | null = null;
+    private _derivedNoticeMsg: string | null = null;
 
     private _unsubscribeIndicatorAccess: (() => void) | null = null;
     // Indicator search modal
@@ -689,8 +696,49 @@ export class ChartWidget implements Disposable {
         return this._model.timeScale.userViewChanged;
     }
 
+    /** Bars of the main series as drawn (display data; === raw bars except for derived chart types such as Heikin-Ashi). */
+    mainBars(): readonly BarData[] {
+        return this._model.mainDisplayBars();
+    }
+
+    /** Raw (source) bars of the main series. */
+    sourceBars(): readonly BarData[] {
+        return this._model.mainSourceBars();
+    }
+
+    /** Public API: the bars on screen (display bars) */
+    getDisplayBars(): readonly BarData[] {
+        return this.mainBars();
+    }
+
+    /** Public API: the raw source bars behind the display bars */
+    getSourceBars(): readonly BarData[] {
+        return this.sourceBars();
+    }
+
+    /** Public API: raw source bar index of display bar `i` (identity for 1:1 chart types; -1 without a main series) */
+    displayToSourceIndex(i: number): number {
+        const s = this._model.serieses[0];
+        return s ? s.sourceIndexOf(i) : -1;
+    }
+
+    /** Public API: true when display bars are not time bars of the loaded symbol / timeframe (Renko, Line Break) */
+    isNonTimeChart(): boolean {
+        const s = this._model.serieses[0];
+        return !!s && !s.isOneToOne;
+    }
+
+    /**
+     * Public API: chart-type signature ('' on time-based types; 'renko:atr/14/close/2/0', 'line-break:3' ...). Part of the
+     * Evo run context key and of script alert run keys.
+     */
+    getChartSignature(): string {
+        const s = this._model.serieses[0];
+        return s instanceof DerivedBarSeries ? s.signature : '';
+    }
+
     private _mainSeriesLike(): { n: number; at: (i: number) => number } {
-        const data = (this._model.serieses[0]?.data ?? []) as { time: number }[];
+        const data = this.mainBars() as readonly { time: number }[];
         return { n: data.length, at: (i) => toMsTime(data[i].time) };
     }
 
@@ -728,8 +776,8 @@ export class ChartWidget implements Disposable {
     }
 
     private _mainBarTimes(): number[] {
-        const data = this._model.serieses[0]?.data as { time: number }[] | undefined;
-        return data ? data.map((d) => toMsTime(d.time)) : [];
+        const data = this.mainBars() as readonly { time: number }[];
+        return data.map((d) => toMsTime(d.time));
     }
 
     private _timeAtX(x: number): number | null {
@@ -977,7 +1025,7 @@ export class ChartWidget implements Disposable {
 
     /** Tick size (10^-precision from the loaded bars) or null when there is no data yet. */
     alertPriceStep(): number | null {
-        const data = this._model.serieses[0]?.data;
+        const data = this.sourceBars(); // raw: price tick size of the loaded bars
         if (!data || data.length === 0) return null;
         const p = this._model.rightPriceScale.precision();
         if (p !== null) return Math.pow(10, -p);
@@ -996,7 +1044,7 @@ export class ChartWidget implements Disposable {
 
     /** Close of the last bar (or the line value); null without data. */
     getLastPrice(): number | null {
-        const data = this._model.serieses[0]?.data;
+        const data = this.sourceBars(); // raw: the real last price, not a derived bar
         if (!data || data.length === 0) return null;
         const last: any = data[data.length - 1];
         const v = 'close' in last ? last.close : last.value;
@@ -1223,7 +1271,7 @@ export class ChartWidget implements Disposable {
         return this._model.addHeikenAshiSeries(options);
     }
 
-    setData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries, data: BarData[] | LineData[]): void {
+    setData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries | DerivedBarSeries, data: BarData[] | LineData[]): void {
         // Replay: the primary series' data becomes the replay buffer, only revealed bars are shown
         if (series === this._model.serieses[0] && this._replay.interceptData(data as BarData[])) {
             return;
@@ -1245,7 +1293,7 @@ export class ChartWidget implements Disposable {
      * Returns the number of bars actually prepended (0 = nothing done, e.g. replay is active).
      */
     prependData(
-        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries,
+        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries | DerivedBarSeries,
         olderBars: BarData[] | LineData[],
         options: { replaceFirst?: boolean } = {},
     ): number {
@@ -1276,8 +1324,9 @@ export class ChartWidget implements Disposable {
         const timeScale = this._model.timeScale;
         const scrollOffset = timeScale.scrollOffset;
         const barSpacing = timeScale.barSpacing;
+        if (series instanceof DerivedBarSeries) series.beginPrepend(); // older history merged in: the frozen box size stays
         this._applyData(series, merged as BarData[] | LineData[]);
-        timeScale.setPointsCount(merged.length);
+        timeScale.setPointsCount(series.displayData.length); // display bars (differs from merged.length for non-1:1 types)
         timeScale.setBarSpacing(barSpacing);
         timeScale.scrollToPosition(scrollOffset, false);
         this._model.fullUpdate();
@@ -1285,11 +1334,13 @@ export class ChartWidget implements Disposable {
     }
 
     /** Real data application (bypasses the replay interception). */
-    private _applyData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries, data: BarData[] | LineData[]): void {
+    private _applyData(series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries | DerivedBarSeries, data: BarData[] | LineData[]): void {
+        this._syncDerivedContext(series);
         series.setData(data as any);
 
-        // Update timestamps
-        this._timestamps = data.map(d => d.time);
+        // Update timestamps (display bars: Heikin-Ashi / derived types may not map 1:1 to the source bars)
+        const display = series.displayData as ReadonlyArray<BarData | LineData>;
+        this._timestamps = display.map(d => d.time);
         if (this._timeAxisWidget) {
             this._timeAxisWidget.updateTimestamps(this._timestamps);
         }
@@ -1299,7 +1350,7 @@ export class ChartWidget implements Disposable {
 
         // Update indicators with new data (only for BarData, not LineData)
         if (data.length > 0 && 'open' in data[0]) {
-            const indicatorData = this._resolveIndicatorSourceData(series, data as BarData[]);
+            const indicatorData = series.displayData as BarData[];
             this._pushIndicatorContext();
             this._syncSpot(data as BarData[]);
             this._indicatorManager.setData(indicatorData);
@@ -1309,10 +1360,17 @@ export class ChartWidget implements Disposable {
         }
     }
 
+    /** Tells a derived main series which symbol / timeframe it shows (box re-freeze key) and the timeframe length (forming flag) */
+    private _syncDerivedContext(series: unknown): void {
+        if (!(series instanceof DerivedBarSeries)) return;
+        const tf = this._model.timeframe;
+        series.setContext(`${this._model.symbol}|${this._currentExchange || this._model.exchange}|${tf}`, this._parseTimeframeToMs(tf));
+    }
+
     /** ReplayController <-> chart glue: all primary-series access of the replay engine goes through here. */
     private _createReplayAdapter(): ReplayChartAdapter {
         return {
-            getBars: () => (this._model.serieses[0]?.data ?? []) as readonly BarData[],
+            getBars: () => this.sourceBars(), // raw: the replay buffer works on source bars
             getTimeframe: () => this._model.timeframe,
             getSymbol: () => this._model.symbol,
             getExchange: () => this._currentExchange || this._model.exchange,
@@ -1323,6 +1381,14 @@ export class ChartWidget implements Disposable {
                 this._model.fullUpdate();
             },
             applyTail: (truncateTo, push) => this._replayApplyTail(truncateTo, push),
+            setReplayFreeze: (bars, endIdx) => {
+                const series = this._model.serieses[0];
+                if (series instanceof DerivedBarSeries) series.setReplayFreeze(bars, endIdx);
+            },
+            closedBrickCount: () => {
+                const series = this._model.serieses[0];
+                return series instanceof DerivedBarSeries ? series.closedBrickCount : null;
+            },
             scrollToRightEdge: () => {
                 this._model.timeScale.scrollToPosition(0, false);
                 this._scheduleDraw();
@@ -1337,21 +1403,30 @@ export class ChartWidget implements Disposable {
     private _replayApplyTail(truncateTo: number, push: BarData[]): void {
         const series = this._model.serieses[0] as any;
         if (!series) return;
-        const data = series.data as BarData[];
+        const data = series.data as BarData[]; // raw: the replay buffer works on source bars
         const before = data.length;
+        const displayBefore = this._timestamps.length;
         if (data.length > truncateTo) data.length = truncateTo;
         for (const bar of push) data.push(bar);
         series.refreshPricePrecision();
+        series.invalidateDerived(truncateTo);
+        series.syncDerived();
+        const display = series.displayData as readonly BarData[];
         // keep the timestamp array identity: time axis + drawing manager hold references to it
         const ts = this._timestamps;
-        if (ts.length > truncateTo) ts.length = truncateTo;
-        for (const bar of push) ts.push(bar.time);
+        if (series.isOneToOne) {
+            // 1:1 display bars: cheap tail update
+            if (ts.length > truncateTo) ts.length = truncateTo;
+            for (const bar of push) ts.push(bar.time);
+        } else {
+            ts.length = 0;
+            for (const d of display) ts.push(d.time);
+        }
         this._model.timeScale.timeMarks.invalidate();
-        if (series instanceof HeikenAshiSeries) series.syncTail(truncateTo);
 
         const timeScale = this._model.timeScale;
-        const delta = data.length - before;
-        timeScale.setPointsCount(data.length);
+        const delta = display.length - (series.isOneToOne ? before : displayBefore);
+        timeScale.setPointsCount(display.length);
         // user scrolled away from the right edge (into history OR into the future whitespace; scrollOffset is
         // negative there): shift the offset so the visible bars do not move. Near the edge the view follows.
         if (delta !== 0 && Math.abs(timeScale.scrollOffset) >= 1) {
@@ -1364,27 +1439,20 @@ export class ChartWidget implements Disposable {
     private _pushIndicatorContext(): void {
         // Replay: backend indicators only see bars closed by the cursor (epoch ms, exclusive)
         const end = this._replay.remoteEndMs();
+        const chartSig = this.getChartSignature();
+        const timeBased = !this.isNonTimeChart();
         for (const ind of this._indicatorManager.allIndicators) {
-            const withCtx = ind as unknown as { setContext?: (c: { symbol: string; timeframe: string; exchange?: string; end?: number }) => void };
+            const withCtx = ind as unknown as { setContext?: (c: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string }) => void };
             ind.setTimeframe(this._model.timeframe);
+            ind.setChartTimeBased(timeBased); // server-matched-by-time indicators are suspended on bricks
             withCtx.setContext?.({
                 symbol: this._model.symbol,
                 timeframe: this._model.timeframe,
                 exchange: this._currentExchange || this._model.exchange,
                 end,
+                chartSig,
             });
         }
-    }
-
-    private _resolveIndicatorSourceData(
-        series: CandlestickSeries | LineSeries | AreaSeries | HeikenAshiSeries | StyledSeries,
-        fallbackData: BarData[]
-    ): BarData[] {
-        if (series instanceof HeikenAshiSeries) {
-            return series.haData;
-        }
-
-        return fallbackData;
     }
 
     timeScale() {
@@ -2322,7 +2390,13 @@ export class ChartWidget implements Disposable {
             root: this._element,
             controller: this._replay,
             getPaneElement: () => this._paneWidget?.element ?? null,
-            getBars: () => (this._model.serieses[0]?.data ?? []) as readonly BarData[],
+            getBars: () => this.mainBars(),
+            isOneToOne: () => !this.isNonTimeChart(),
+            displayToSourceTime: (i) => {
+                const src = this.sourceBars();
+                const k = this.displayToSourceIndex(i);
+                return k >= 0 && k < src.length ? src[k].time as number : null;
+            },
             coordinateToIndex: (x) => this._model.timeScale.coordinateToIndex(x as any),
             indexToCoordinate: (i) => this._model.timeScale.indexToCoordinate(i as any),
             getTimeframe: () => this._model.timeframe,
@@ -2336,8 +2410,8 @@ export class ChartWidget implements Disposable {
                 this._toolbarWidget?.setReplayActive(s.active || s.selecting);
                 if (s.active !== wasActive) {
                     wasActive = s.active;
-                    const data = this._model.serieses[0]?.data as BarData[] | undefined;
-                    this._syncSpot(data && data.length > 0 && 'open' in data[0] ? data : undefined);
+                    const data = this.sourceBars() as BarData[]; // raw: spot sync
+                    this._syncSpot(data.length > 0 && 'open' in data[0] ? data : undefined);
                     this._scheduleDraw();
                 }
             });
@@ -2632,7 +2706,10 @@ export class ChartWidget implements Disposable {
         this._activeChartType = type;
         console.log('📊 Chart type changed:', type);
 
-        this._rebuildMainSeries(type, previousType === 'heiken-ashi' || type === 'heiken-ashi');
+        // the old or the new series feeds the indicators different bars (Heiken Ashi, derived types)
+        const displayDerived = (t: string) => t === 'heiken-ashi' || isDerivedTypeId(t);
+        this._rebuildMainSeries(type, displayDerived(previousType) || displayDerived(type));
+        this._replayUI?.refresh(); // "next brick" is only offered on brick charts
         if (emit) {
             this._chartTypeChanged.fire(type);
             this._fireChartStyleChanged();
@@ -2645,7 +2722,7 @@ export class ChartWidget implements Disposable {
         const currentSeries = this._model.serieses[0];
         if (!currentSeries) return;
 
-        const data = currentSeries.data;
+        const data = currentSeries.data; // raw: the new series derives its own display bars
 
         this._swappingMainSeries = !derivedSource;
         try {
@@ -2679,6 +2756,18 @@ export class ChartWidget implements Disposable {
                     ...this._heikenAshiStyleOverrides
                 });
                 break;
+            case 'renko':
+            case 'line-break': {
+                const o = this._candlestickStyleOverrides;
+                const d = (this._derivedStyleState ?? {}) as Record<string, unknown>;
+                newSeries = this._model.addDerivedSeries(type, {
+                    ...(o.upColor ? { upColor: o.upColor } : {}),
+                    ...(o.downColor ? { downColor: o.downColor } : {}),
+                    ...this._typeStyleOverrides[type],
+                } as Partial<DerivedBarSeriesOptions>, d.renko, d.lineBreak);
+                this._syncDerivedContext(newSeries);
+                break;
+            }
             case 'candles':
             default:
                 if (isChartStyleId(type)) {
@@ -2700,6 +2789,9 @@ export class ChartWidget implements Disposable {
                 });
                 break;
         }
+
+        // replay: a new brick series pins its box to the replay start again (no look-ahead through the type switch)
+        if (this._replay.active) this._replay.reapplyFreeze();
 
         // Restore data
         if (data.length > 0) {
@@ -3260,12 +3352,13 @@ export class ChartWidget implements Disposable {
             getBarData: () => {
                 const series = this._model.serieses[0];
                 if (!series) return [];
+                const bars = series.displayData;
                 // OHLC bar data is used as is (no per-mousemove copy of every bar)
-                const first: any = series.data[0];
+                const first: any = bars[0];
                 if (first && first.open !== undefined && first.high !== undefined && first.low !== undefined && first.close !== undefined) {
-                    return series.data as any;
+                    return bars as any;
                 }
-                return series.data.map((d: any) => ({
+                return bars.map((d: any) => ({
                     time: d.time,
                     open: d.open ?? d.value ?? 0,
                     high: d.high ?? d.value ?? 0,
@@ -3301,10 +3394,9 @@ export class ChartWidget implements Disposable {
 
     /** Main pane scale + data access for the interaction tools (bar times / precision cached per data) */
     private _getToolEnv(): ToolEnv | null {
-        const series = this._model.serieses[0];
-        const data = series?.data as readonly any[] | undefined;
-        if (!data || data.length === 0) return null;
-        const key = `${data.length}|${data[0].time}|${data[data.length - 1].time}`;
+        const data = this.mainBars() as readonly any[];
+        if (data.length === 0) return null;
+        const key = `${data.length}|${data[0].time}|${data[data.length - 1].time}|${this._model.serieses[0]?.derivedVersion ?? 0}`;
         if (!this._toolEnvCache || this._toolEnvCache.key !== key) {
             const tail = data.slice(-200).map((d: any) => Number(d.close ?? d.value ?? 0));
             this._toolEnvCache = {
@@ -4007,15 +4099,15 @@ export class ChartWidget implements Disposable {
         if (!this._swappingMainSeries && (reason === InvalidateReason.Data || reason === InvalidateReason.Layout)) {
             const mainSeries = this._model.serieses[0];
             if (mainSeries) {
-                const data = mainSeries.data;
+                const data = mainSeries.displayData;
+                const rawData = mainSeries.data;
 
                 // Only update indicators if data is BarData (has open/high/low/close)
                 // Indicators typically need OHLC data. Check first element.
                 if (data.length > 0 && 'open' in (data[0] as any)) {
-                    const indicatorData = this._resolveIndicatorSourceData(mainSeries as any, data as BarData[]);
                     this._pushIndicatorContext();
-                    this._syncSpot(data as BarData[]);
-                    this._indicatorManager.setData(indicatorData);
+                    this._syncSpot(rawData as BarData[]); // raw: spot sync
+                    this._indicatorManager.setData(data as BarData[]);
                 }
             }
         }
@@ -4031,13 +4123,64 @@ export class ChartWidget implements Disposable {
         requestAnimationFrame(() => this._draw());
     }
 
+    /** The newest SOURCE bar (not brick) is still open: a brick run is live (alert arming) */
+    private _sourceBarForming(): boolean {
+        const data = this._model.serieses[0]?.data as ReadonlyArray<{ time: number }> | undefined;
+        if (!data || data.length === 0) return false;
+        const ms = this._parseTimeframeToMs(this._model.timeframe);
+        if (!(ms > 0)) return false;
+        const t = data[data.length - 1].time as number;
+        return (t > 1e11 ? t : t * 1000) + ms > Date.now();
+    }
+
+    /** Renko / Line Break: tell the user why the chart is empty (derive error) or cut (brick cap) */
+    private _updateDerivedNotice(main: unknown): void {
+        let msg: string | null = null;
+        const d = main as { error?: string; truncated?: boolean; isOneToOne?: boolean } | undefined;
+        if (d && d.isOneToOne === false) {
+            if (d.error === 'box-too-small') msg = t('Box size is too small for this price range: increase it');
+            else if (d.error) msg = t('Box size is not valid: set a box size / ATR length / percentage');
+            else if (d.truncated) msg = t('Too many bricks: only the newest are shown');
+        }
+        if (msg === this._derivedNoticeMsg) return;
+        this._derivedNoticeMsg = msg;
+        if (!msg) { this._derivedNoticeEl?.remove(); this._derivedNoticeEl = null; return; }
+        if (!this._element) return;
+        let el = this._derivedNoticeEl;
+        if (!el) {
+            el = document.createElement('div');
+            el.className = 'tv-chart-notice tv-derived-notice';
+            el.style.cssText = `
+                position: absolute; top: ${(this._toolbarWidget?.height ?? 0) + 46}px; left: 50%; transform: translateX(-50%);
+                z-index: 900; padding: 6px 12px; border-radius: 4px; pointer-events: none;
+                background: rgba(245, 166, 35, 0.15); border: 1px solid #f5a623; color: #f5c26b;
+                font-size: 12px; font-family: ${FONT_SANS};
+            `;
+            this._element.appendChild(el);
+            this._derivedNoticeEl = el;
+        }
+        el.textContent = msg;
+    }
+
     /** Live ticks / series.update() can add or replace bars without going through _applyData: keep the timestamp arrays in step. */
     private _syncTimestampsWithSeries(): void {
-        const data = this._model.serieses[0]?.data as ReadonlyArray<{ time: number }> | undefined;
-        if (!data) return;
+        this._model.serieses[0]?.syncDerived();
+        const data = this.mainBars() as ReadonlyArray<{ time: number }>;
         const ts = this._timestamps;
         const n = data.length;
-        if (n === ts.length && (n === 0 || data[n - 1].time === ts[n - 1])) return;
+        const main = this._model.serieses[0];
+        const ver = main ? main.derivedVersion : 0;
+        const verChanged = main !== this._tsSeries || ver !== this._tsDerivedVersion;
+        this._tsSeries = main;
+        this._tsDerivedVersion = ver;
+        if (verChanged) this._updateDerivedNotice(main);
+        if (n === ts.length && (n === 0 || data[n - 1].time === ts[n - 1])) {
+            if (!verChanged || n === 0) return;
+            // derived display data was rebuilt: verify the times in place (cheap, no allocation)
+            let same = true;
+            for (let i = 0; i < n; i++) if (data[i].time !== ts[i]) { same = false; break; }
+            if (same) return;
+        }
         this._timestamps = data.map(d => d.time as number);
         this._timeAxisWidget?.updateTimestamps(this._timestamps);
         this._drawingManager.setTimestamps(this._timestamps);
@@ -4105,7 +4248,7 @@ export class ChartWidget implements Disposable {
         const timeLabels: { time: number; x: number; color: string }[] = [];
         for (const d of this._drawingManager.getDrawingsForPane(null)) {
             if (!d.visible || !hasAxisLabels(d)) continue;
-            if (hasBarDataConsumer(d)) d.setBarData(this._model.serieses[0]?.data ?? []);
+            if (hasBarDataConsumer(d)) d.setBarData(this.mainBars());
             if (hasPriceScaleConsumer(d)) {
                 const rps = this._model.rightPriceScale;
                 d.setPriceScale(
@@ -4303,8 +4446,8 @@ export class ChartWidget implements Disposable {
     setSpotMode(enabled: boolean): void {
         this._spotMode = enabled;
         writeSpotMode(enabled);
-        const data = this._model.serieses[0]?.data as BarData[] | undefined;
-        this._syncSpot(data && data.length > 0 && 'open' in data[0] ? data : undefined);
+        const data = this.sourceBars() as BarData[]; // raw: spot sync
+        this._syncSpot(data.length > 0 && 'open' in data[0] ? data : undefined);
         this._scheduleDraw();
     }
 
@@ -4321,7 +4464,7 @@ export class ChartWidget implements Disposable {
         }
 
         const series = this._model.serieses[0];
-        const data = series.data;
+        const data = series.data; // raw: last price line / label show the real last price
         if (data.length === 0) {
             this._paneWidget?.setLastPriceLine(null, '');
             return;
@@ -4340,7 +4483,7 @@ export class ChartWidget implements Disposable {
             if (series instanceof CandlestickSeries) {
                 const opts = series.candleOptions;
                 color = price >= open ? opts.upColor : opts.downColor;
-            } else if (series instanceof StyledSeries) {
+            } else if (series instanceof StyledSeries || series instanceof DerivedBarSeries) {
                 color = series.lastValueColor(last as BarData);
             }
         } else {
@@ -4371,6 +4514,8 @@ export class ChartWidget implements Disposable {
         if (!timeframe) return null;
         // bar replay: the live countdown is meaningless (history), hidden until replay stops
         if (this._replay.active) return null;
+        // Renko / Line Break: bricks are not time bars, there is no bar to count down to
+        if (this.isNonTimeChart()) return null;
 
         const now = Date.now();
         let remainingMs: number | null;
@@ -4385,7 +4530,7 @@ export class ChartWidget implements Disposable {
 
             // Bar zamani ms (ZonedClock/new Date dogrudan kullaniyor). Heiken Ashi'de zamanlar ham veriyle ayni.
             const series = this._model.serieses[0];
-            const data = series ? series.data : null;
+            const data = series ? series.data : null; // raw: bar-close countdown
             let lastStart: number | null = null;
             if (data && data.length > 0) {
                 const t = (data[data.length - 1] as any).time;
@@ -4418,6 +4563,9 @@ export class ChartWidget implements Disposable {
      * Parse timeframe string to milliseconds
      */
     private _parseTimeframeToMs(tf: string): number {
+        // monthly: upper-case 'M' / '1M' (lower-case 'm' is minutes); ~30 days, the length is only used for the forming flag / countdown
+        const mo = tf.match(/^(\d*)(?:M|mo)$/);
+        if (mo) return (mo[1] ? parseInt(mo[1], 10) : 1) * 30 * 24 * 60 * 60 * 1000;
         const lower = tf.toLowerCase();
 
         // Handle formats like "1m", "5m", "15m", "1h", "4h", "1d", "1w"
@@ -4488,6 +4636,37 @@ export class ChartWidget implements Disposable {
                 series.applyOptions(next);
                 this._scheduleDraw();
                 this._fireChartStyleChanged();
+            });
+            return;
+        }
+
+        if (series instanceof DerivedBarSeries) {
+            const kind = series.kind;
+            // raw values of everything the dialog edits: Cancel restores exactly these
+            const rawStyle: StyleOptions = { upColor: series.derivedOptions.upColor, downColor: series.derivedOptions.downColor, borderVisible: series.derivedOptions.borderVisible };
+            const rawRenko = { ...series.renkoSettings };
+            const rawLineBreak = { ...series.lineBreakSettings };
+            const hadOverrides = this._typeStyleOverrides[kind];
+            const hadDerived = this._derivedStyleState ? JSON.parse(JSON.stringify(this._derivedStyleState)) as Record<string, unknown> : undefined;
+            this._chartSettingsModal.showDerivedStyle(kind, rawStyle, rawRenko, rawLineBreak, () => {
+                const box = resolveRenkoBox(series.data, { boxMethod: 'atr', atrLength: series.renkoSettings.atrLength ?? 14, source: 'close' }, {});
+                const r = roundBoxSize(box, series.pricePrecision);
+                return Number.isFinite(r) ? r : null;
+            }, (style, renko, lineBreak) => {
+                const clean = sanitizeStyleOptions(kind, style);
+                const merged: StyleOptions = { ...hadOverrides };
+                for (const key of Object.keys(clean)) if (clean[key] !== rawStyle[key]) merged[key] = clean[key];
+                if (Object.keys(merged).length > 0) this._typeStyleOverrides[kind] = merged; else delete this._typeStyleOverrides[kind];
+                this._derivedStyleState = { ...(this._derivedStyleState ?? {}), renko, lineBreak };
+                series.applyOptions(clean as Partial<DerivedBarSeriesOptions>);
+                series.applyDerivedSettings(renko, lineBreak);
+                this._scheduleDraw();
+            }, () => this._fireChartStyleChanged(), () => {
+                series.applyOptions(rawStyle as Partial<DerivedBarSeriesOptions>);
+                series.applyDerivedSettings(rawRenko, rawLineBreak);
+                if (hadOverrides) this._typeStyleOverrides[kind] = hadOverrides; else delete this._typeStyleOverrides[kind];
+                this._derivedStyleState = hadDerived;
+                this._scheduleDraw();
             });
             return;
         }
@@ -4752,8 +4931,6 @@ export class ChartWidget implements Disposable {
     private _renderIndicatorPanes(): void {
         const crosshair = this._visibleCrosshair();
 
-        const mainSeries = this._model.serieses[0];
-
         // A pane whose indicators are all hidden on this timeframe collapses (and returns with the timeframe)
         const hiddenSig = this._orderedPanes().map(({ id, pane }) => `${id}:${this._isPaneHiddenNow(pane) ? 1 : 0}`).join('|');
         if (hiddenSig !== this._paneHiddenSig) {
@@ -4782,7 +4959,7 @@ export class ChartWidget implements Disposable {
                 pane.setCrosshair(null, null);
             }
 
-            pane.setChartData(mainSeries?.data ?? []);
+            pane.setChartData(this.mainBars());
             pane.render();
             pane.renderDrawings(
                 this._drawingManager.getDrawingsForPane(paneId),
@@ -5207,8 +5384,9 @@ export class ChartWidget implements Disposable {
                 return l && l.backgroundColor && l.textColor ? { bg: String(l.backgroundColor), fg: String(l.textColor) } : null;
             };
             indicator.core.runHold = () => this._historyLoading;
+            indicator.core.barsProvider = () => { this._model.serieses[0]?.syncDerived(); return this.mainBars() as readonly BarData[]; };
             indicator.core.onPersist = () => this._chartStateManager?.requestSave();
-            indicator.core.alertContext = () => ({ symbol: this.alertSymbolId(), replay: this._replay.active });
+            indicator.core.alertContext = () => ({ symbol: this.alertSymbolId(), replay: this._replay.active, srcForming: this._sourceBarForming() });
             startScriptAlerts();
             notifyEvoScriptCoresChanged();
         }

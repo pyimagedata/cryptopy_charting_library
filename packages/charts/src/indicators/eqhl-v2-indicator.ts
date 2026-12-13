@@ -104,6 +104,9 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class EqHLIndicatorV2 extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _eOptions: EqHLIndicatorV2Options;
     private _levels: EqLevel[] = [];
     private _raw: RemoteEqHL | null = null;

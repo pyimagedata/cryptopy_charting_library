@@ -52,10 +52,12 @@ export class HeikenAshiSeries extends Series<BarData> {
         this._dataChanged.fire();
     }
 
-    public setData(data: BarData[]): void {
-        super.setData(data);
-        this._calculateHeikenAshi(data);
-    }
+    // Memo of the raw data the current _haData was built from (length, first time, last bar OHLCV)
+    private _memoLen = -1;
+    private _memoFirstTime: number | null = null;
+    private _memoLast: BarData | null = null;
+    /** Raw index from which _haData must be rebuilt regardless of the memo (0 = everything) */
+    private _dirtyFrom: number | null = 0;
 
     public override destroy(): void {
         super.destroy();
@@ -63,29 +65,79 @@ export class HeikenAshiSeries extends Series<BarData> {
     }
 
     public get haData(): BarData[] {
+        this.syncDerived();
         return this._haData;
     }
 
+    /** Heikin-Ashi bars are what is drawn, autoscaled and fed to indicators */
+    public override get displayData(): readonly BarData[] {
+        this.syncDerived();
+        return this._haData;
+    }
+
+    private _version = 0;
+
+    public override get derivedVersion(): number {
+        this.syncDerived();
+        return this._version;
+    }
+
+    public override invalidateDerived(fromIndex: number = 0): void {
+        const f = Math.max(0, fromIndex);
+        this._dirtyFrom = this._dirtyFrom === null ? f : Math.min(this._dirtyFrom, f);
+    }
+
     /**
-     * Incremental refresh after the raw data array was changed at its tail (replay stepping): keeps
-     * haData[0..fromIndex) and recomputes the rest with the same formulas as _calculateHeikenAshi.
+     * Rebuild _haData when the raw data changed (also after in-place mutation by the host's live tick
+     * path / replay). Memoised on (length, first time, last bar OHLCV): O(1) when nothing changed.
+     * Appends / last-bar updates recompute only from the previous last bar; anything else recomputes all.
      */
-    public syncTail(fromIndex: number): void {
+    public override syncDerived(): void {
         const data = this._data;
-        const k = Math.max(0, Math.min(fromIndex, data.length, this._haData.length));
-        this._haData.length = k;
-        for (let i = k; i < data.length; i++) {
+        const n = data.length;
+        const last = n > 0 ? data[n - 1] : null;
+        const firstTime = n > 0 ? data[0].time : null;
+        const sameLast = !!last && !!this._memoLast
+            && last.time === this._memoLast.time && last.open === this._memoLast.open
+            && last.high === this._memoLast.high && last.low === this._memoLast.low
+            && last.close === this._memoLast.close && last.volume === this._memoLast.volume;
+        if (this._dirtyFrom === null && n === this._memoLen && firstTime === this._memoFirstTime
+            && (n === 0 || sameLast)) {
+            return;
+        }
+        let from: number;
+        if (this._dirtyFrom !== null) {
+            from = this._dirtyFrom;
+        } else if (n < this._memoLen || firstTime !== this._memoFirstTime) {
+            from = 0;
+        } else {
+            from = Math.max(0, this._memoLen - 1);
+        }
+        this._dirtyFrom = null;
+        from = Math.min(from, this._haData.length, n);
+        this._computeFrom(data, from);
+        this._version++;
+        this._memoLen = n;
+        this._memoFirstTime = firstTime;
+        this._memoLast = last ? { ...last } : null;
+    }
+
+    /** Keeps _haData[0..from) and recomputes the rest from the raw bars */
+    private _computeFrom(data: readonly BarData[], from: number): void {
+        const ha = this._haData;
+        ha.length = from;
+        for (let i = from; i < data.length; i++) {
             const bar = data[i];
+            // HA Close = (Open + High + Low + Close) / 4
             const haClose = (bar.open + bar.high + bar.low + bar.close) / 4;
-            let haOpen: number;
             if (i === 0) {
-                haOpen = (bar.open + bar.close) / 2;
-                this._haData.push({ time: bar.time, open: haOpen, high: bar.high, low: bar.low, close: (bar.open + bar.high + bar.low + bar.close) / 4, volume: bar.volume });
+                ha.push({ time: bar.time, open: (bar.open + bar.close) / 2, high: bar.high, low: bar.low, close: haClose, volume: bar.volume });
                 continue;
             }
-            const prev = this._haData[i - 1];
-            haOpen = (prev.open + prev.close) / 2;
-            this._haData.push({
+            const prev = ha[i - 1];
+            // HA Open = (Prev HA Open + Prev HA Close) / 2
+            const haOpen = (prev.open + prev.close) / 2;
+            ha.push({
                 time: bar.time,
                 open: haOpen,
                 high: Math.max(bar.high, haOpen, haClose),
@@ -96,87 +148,8 @@ export class HeikenAshiSeries extends Series<BarData> {
         }
     }
 
-    private _calculateHeikenAshi(data: BarData[]): void {
-        this._haData = [];
-        if (data.length === 0) return;
-
-        // First HA candle
-        let prevHaOpen = (data[0].open + data[0].close) / 2;
-        let prevHaClose = (data[0].open + data[0].high + data[0].low + data[0].close) / 4;
-
-        this._haData.push({
-            time: data[0].time,
-            open: prevHaOpen,
-            high: data[0].high,
-            low: data[0].low,
-            close: prevHaClose,
-            volume: data[0].volume
-        });
-
-        for (let i = 1; i < data.length; i++) {
-            const bar = data[i];
-
-            // HA Close = (Open + High + Low + Close) / 4
-            const haClose = (bar.open + bar.high + bar.low + bar.close) / 4;
-
-            // HA Open = (Prev HA Open + Prev HA Close) / 2
-            const haOpen = (prevHaOpen + prevHaClose) / 2;
-
-            // HA High = Max(High, HA Open, HA Close)
-            const haHigh = Math.max(bar.high, haOpen, haClose);
-
-            // HA Low = Min(Low, HA Open, HA Close)
-            const haLow = Math.min(bar.low, haOpen, haClose);
-
-            this._haData.push({
-                time: bar.time,
-                open: haOpen,
-                high: haHigh,
-                low: haLow,
-                close: haClose,
-                volume: bar.volume
-            });
-
-            prevHaOpen = haOpen;
-            prevHaClose = haClose;
-        }
-    }
-
     public getRenderer(): CanvasRenderer {
         return new HeikenAshiRenderer(this);
-    }
-
-    /**
-     * Override calculateCoordinates to use Heiken Ashi data instead of raw data
-     */
-    public override calculateCoordinates(
-        timeScale: any,
-        priceScale: any,
-        from: number,
-        to: number
-    ): any[] {
-        const result: any[] = [];
-
-        const startIndex = Math.max(0, Math.floor(from));
-        const endIndex = Math.min(this._haData.length - 1, Math.ceil(to));
-
-        for (let i = startIndex; i <= endIndex; i++) {
-            const item = this._haData[i];
-            if (!item) continue;
-
-            const x = timeScale.indexToCoordinate(i);
-            result.push({
-                index: i,
-                x,
-                data: item,
-                openY: priceScale.priceToCoordinate(item.open),
-                highY: priceScale.priceToCoordinate(item.high),
-                lowY: priceScale.priceToCoordinate(item.low),
-                closeY: priceScale.priceToCoordinate(item.close),
-            });
-        }
-
-        return result;
     }
 }
 

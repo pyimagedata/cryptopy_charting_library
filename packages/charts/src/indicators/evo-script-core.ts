@@ -271,6 +271,8 @@ export interface EvoRunInfo {
     timeframe: string;
     /** Bar replay was active when the run started */
     replay: boolean;
+    /** Chart-type signature of the run ('' = time-based candles / bars; 'renko:...' / 'line-break:...' = the bars are bricks) */
+    chartSig: string;
     len: number;
     firstTime: number;
     lastTime: number;
@@ -279,6 +281,8 @@ export interface EvoRunInfo {
     prevClose: number | null;
     /** The last bar was still forming (not closed) when the run started */
     forming: boolean;
+    /** The previous bar is a provisional (still forming) brick: its close is not final yet */
+    prevProvisional: boolean;
     /** Bar length in seconds when known */
     barSec: number | null;
 }
@@ -868,6 +872,14 @@ function toColumns(bars: readonly BarData[]): EvoBarColumns {
 
 const DATA_DEBOUNCE_MS = 150;
 const BAR_DEBOUNCE_MS = 250;
+/** Largest bar-count growth (bricks) still treated as "appended" on a derived chart (time charts: 2) */
+const APPENDED_MAX_BRICKS = 200;
+
+/** The chart-type signature part of a context key ('symbol|timeframe[|sig]'; the signature may itself contain '|') */
+function chartSigOf(ctxKey: string): string {
+    const i = ctxKey.indexOf('|', ctxKey.indexOf('|') + 1);
+    return i < 0 ? '' : ctxKey.slice(i + 1);
+}
 const SETTINGS_DEBOUNCE_MS = 120;
 /** Forming-bar tick re-runs: at most one per max(TICK_MIN_INTERVAL_MS, TICK_COST_FACTOR * lastRunMs); none when a run is slower than TICK_MAX_RUN_MS */
 const TICK_MIN_INTERVAL_MS = 1000;
@@ -934,6 +946,8 @@ export class EvoScriptCore {
      * provisional first page would be published and then replaced). Indicators ignore it. Forced open after STRATEGY_HOLD_MAX_MS.
      */
     runHold: (() => boolean) | null = null;
+    /** Brick charts: re-derives the host's current bars (the forming flag of the last brick depends on the clock) */
+    barsProvider: (() => readonly BarData[] | null) | null = null;
     private _closeTimer: ReturnType<typeof setTimeout> | null = null;
     /** One run when the forming bar's end passes without a new bar (Friday close, daily break) so its final close is evaluated */
     private _armCloseTimer(bars: readonly BarData[]): void {
@@ -949,6 +963,11 @@ export class EvoScriptCore {
         this._closeTimer = setTimeout(() => {
             this._closeTimer = null;
             if (this._destroyed) return;
+            // brick charts: the provisional flag is cached in the bars; re-derive them (the host clock decides forming) so the final close is seen
+            if (this._ctx?.chartSig && this.barsProvider) {
+                const fresh = this.barsProvider();
+                if (fresh && fresh.length > 0) { this.onData(fresh); return; } // a forming -> final flip changes the bar signature: onData schedules the run
+            }
             const cur = this._bars;
             if (cur.length === 0 || cur[cur.length - 1].time !== t || this._isForming(cur)) return; // a new bar arrived (its run covers it) or clock skew
             this.schedule(0);
@@ -1010,7 +1029,7 @@ export class EvoScriptCore {
     /** Chart background / text colour provider (set by the chart widget; chart.bg_color / chart.fg_color) */
     chartColorsProvider: (() => { bg: string; fg: string } | null) | null = null;
     /** Alert symbol id + replay state of the owning chart (set by the chart widget; script alerts) */
-    alertContext: (() => { symbol: string; replay: boolean }) | null = null;
+    alertContext: (() => { symbol: string; replay: boolean; srcForming?: boolean }) | null = null;
     /** Facts about the last successful run for the script alert evaluator; null while there is no valid output */
     runInfo: EvoRunInfo | null = null;
 
@@ -1033,7 +1052,9 @@ export class EvoScriptCore {
     private _pruneStyles = false;
     private _firstTime = NaN;
     private _ctxChanged = false;
-    private _ctx: { symbol: string; timeframe: string; exchange?: string } | null = null;
+    private _ctx: { symbol: string; timeframe: string; exchange?: string; chartSig?: string } | null = null;
+    /** The chart-type signature changed with the last setContext: the previous output (other bars) must not stay drawn */
+    private _sigChanged = false;
     // realtime (forming bar) bookkeeping
     private _inflight = false;
     private _queued = false;
@@ -1112,12 +1133,14 @@ export class EvoScriptCore {
 
     // --- data / context from the host indicator ---
 
-    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number }): void {
+    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string }): void {
         this._ctx = ctx;
-        // exchange is not part of the key: a late exchange label must not trigger a redundant run
-        const key = `${ctx.symbol}|${ctx.timeframe}`;
+        // exchange is not part of the key: a late exchange label must not trigger a redundant run.
+        // chartSig = chart type + derived settings ('' on time-based charts): the bars of a Renko / Line Break run are bricks.
+        const key = ctx.chartSig ? `${ctx.symbol}|${ctx.timeframe}|${ctx.chartSig}` : `${ctx.symbol}|${ctx.timeframe}`;
         if (key === this._ctxKey) return;
         const first = this._ctxKey === '';
+        if (!first && chartSigOf(this._ctxKey) !== (ctx.chartSig ?? '')) this._sigChanged = true;
         this._ctxKey = key;
         notifyEvoScriptCoresChanged();
         if (first) return; // initial context: data push that follows triggers the first run
@@ -1146,7 +1169,9 @@ export class EvoScriptCore {
         const last = bars[n - 1].time;
         // last CLOSED bar's close is part of the signature: same time grid with other prices (new symbol) differs
         const closed = n >= 2 ? bars[n - 2].close : bars[0].close;
-        const sig = `${first}|${n}|${last}|${closed}|${bars[0].close}`;
+        // brick charts: a forming -> final flip of the last brick is a new bar (its close is now evaluated)
+        const prov = this._ctx?.chartSig && (bars[n - 1] as { provisional?: boolean }).provisional === true ? 'p' : '';
+        const sig = `${first}|${n}|${last}|${closed}|${bars[0].close}${prov}`;
         if (sig === this._sig) { // forming-bar tick (same last time and length)
             this._onTick(bars);
             return;
@@ -1158,12 +1183,17 @@ export class EvoScriptCore {
         const ctxChanged = this._ctxChanged;
         this._ctxChanged = false;
         // symbol/timeframe change keeps the old render only when the time grid is the same (same first bar, similar length)
-        const incompatible = first !== prevFirst || n < prevLen || (ctxChanged && Math.abs(n - prevLen) > 2);
+        const sigChanged = this._sigChanged;
+        this._sigChanged = false;
+        // a chart type / derived settings change swaps the bars for other ones (bricks vs candles): never keep the old output
+        const incompatible = sigChanged || first !== prevFirst || n < prevLen || (ctxChanged && Math.abs(n - prevLen) > 2);
         if (this.output && incompatible) {
             // history prepended / data replaced: indices of the old output do not match anymore
             this._invalidateOutput();
         }
-        const appended = this.output !== null && !ctxChanged && first === prevFirst && n >= prevLen && n - prevLen <= 2;
+        // brick charts: one tick can close several bricks at once, so the allowed growth is larger there
+        const maxGrowth = this._ctx?.chartSig ? APPENDED_MAX_BRICKS : 2;
+        const appended = this.output !== null && !ctxChanged && first === prevFirst && n >= prevLen && n - prevLen <= maxGrowth;
         this.schedule(appended ? BAR_DEBOUNCE_MS : DATA_DEBOUNCE_MS);
     }
 
@@ -1175,6 +1205,8 @@ export class EvoScriptCore {
     /** Duration of one bar in ms (timeframe label, else the smallest recent bar spacing) */
     private _barDurationMs(bars: readonly BarData[]): number | null {
         const fromTf = timeframeMs(this._ctx?.timeframe);
+        // bricks are spaced by price moves, not by time: the timeframe label is the only usable duration
+        if (this._ctx?.chartSig) return fromTf;
         const n = bars.length;
         let spacing: number | null = null;
         if (n >= 2) {
@@ -1192,6 +1224,8 @@ export class EvoScriptCore {
     private _isForming(bars: readonly BarData[]): boolean {
         const n = bars.length;
         if (n === 0) return false;
+        // bricks carry the flag of their source bar (brick time = source time + k ms): the last brick is forming iff provisional
+        if (this._ctx?.chartSig) return (bars[n - 1] as { provisional?: boolean }).provisional === true;
         const dur = this._barDurationMs(bars);
         if (!dur) return false;
         const t = bars[n - 1].time;
@@ -1474,14 +1508,17 @@ export class EvoScriptCore {
         const n = bars.length;
         if (n === 0) return null;
         const sec = (t: number): number => (t > 1e11 ? t / 1000 : t);
-        let ctx: { symbol: string; replay: boolean } | null = null;
+        let ctx: { symbol: string; replay: boolean; srcForming?: boolean } | null = null;
         try { ctx = this.alertContext?.() ?? null; } catch { ctx = null; }
         const dur = this._barDurationMs(bars);
         return {
-            key, symbol: ctx?.symbol ?? '', timeframe: this._ctx?.timeframe ?? '', replay: ctx?.replay === true, len: n,
+            key, symbol: ctx?.symbol ?? '', timeframe: this._ctx?.timeframe ?? '', replay: ctx?.replay === true, chartSig: this._ctx?.chartSig ?? '', len: n,
             firstTime: sec(bars[0].time), lastTime: sec(bars[n - 1].time),
             prevTime: n >= 2 ? sec(bars[n - 2].time) : null, lastClose: bars[n - 1].close, prevClose: n >= 2 ? bars[n - 2].close : null,
-            forming, barSec: dur ? dur / 1000 : null,
+            // bricks: the run is live when the newest SOURCE bar is still forming (the last brick may come from an older, closed bar)
+            forming: forming || (!!this._ctx?.chartSig && ctx?.srcForming === true),
+            prevProvisional: n >= 2 && (bars[n - 2] as { provisional?: boolean }).provisional === true,
+            barSec: dur ? dur / 1000 : null,
         };
     }
 

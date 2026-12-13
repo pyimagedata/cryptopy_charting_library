@@ -129,6 +129,9 @@ function fvgTFLabel(min: number): string {
 }
 
 export class FVGIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
   private _opt: FVGIndicatorOptions;
   private _gaps: FvgGap[] = [];
   private _barMin = 0;

@@ -315,4 +315,26 @@ test('symbolMatches / sourceUsesAlertCall', () => {
     assert.equal(sourceUsesAlertCall('s = "http://x"; alert(s)'), true);
 });
 
+test('brick chart: previous brick close is decided only once the brick is final (no fire on a provisional brick)', () => {
+    const sim = new Sim(); const ev = mk(); const spec = cond('a', 'once_per_bar_close');
+    const brick = (prevProvisional: boolean): ScriptRunView => ({ ...sim.view(), chartSig: 'renko:atr/14/close/2/0', prevProvisional });
+    assert.deepEqual(ev.evaluate('c', brick(false), [spec]), []); // arms (the live source bar is forming)
+    sim.setFlag('Long', T0);
+    sim.lastBar = T0 + BAR; NOW = T0 + BAR + 5; // new brick, but the previous one is still provisional
+    assert.deepEqual(ev.evaluate('c', brick(true), [spec]), [], 'provisional previous brick: no close yet');
+    assert.deepEqual(ev.evaluate('c', brick(true), [spec]), []);
+    const f = ev.evaluate('c', brick(false), [spec]); // the brick finalised in a later run
+    assert.deepEqual(f.map((x) => x.barTime), [T0], 'fires once it is final');
+    assert.deepEqual(ev.evaluate('c', brick(false), [spec]), []);
+});
+
+test('brick chart: arming works when the run is live and the previous brick is final', () => {
+    const sim = new Sim(); const ev = mk(); const spec = cond('a', 'once_per_bar_close');
+    const view = (): ScriptRunView => ({ ...sim.view(), chartSig: 'renko:x', prevProvisional: false });
+    assert.deepEqual(ev.evaluate('c', view(), [spec]), []);
+    sim.setFlag('Long', T0);
+    sim.lastBar = T0 + BAR; NOW = T0 + BAR + 5;
+    assert.deepEqual(ev.evaluate('c', view(), [spec]).map((x) => x.barTime), [T0]);
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ' (with failures)' : ''}`);

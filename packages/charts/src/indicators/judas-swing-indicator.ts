@@ -131,6 +131,9 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class JudasSwingIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _jOptions: JudasSwingIndicatorOptions;
     private _occs: JudasOcc[] = [];
     private _raw: RemoteJudas | null = null;

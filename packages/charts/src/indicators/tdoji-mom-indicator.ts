@@ -29,6 +29,9 @@ interface RemoteMom {
 }
 
 export class TdojiMomIndicator extends PanelIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _momOptions: TdojiMomIndicatorOptions;
     public readonly isHistogram = true;
     private _raw: RemoteMom | null = null;

@@ -108,6 +108,9 @@ const defaults: Partial<ChartPatternsIndicatorOptions> = {
 };
 
 export class ChartPatternsIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _optionsEx: ChartPatternsIndicatorOptions;
     private _patterns: ChartPatternMatch[] = [];
     private _raw: RemoteChartPatterns | null = null;

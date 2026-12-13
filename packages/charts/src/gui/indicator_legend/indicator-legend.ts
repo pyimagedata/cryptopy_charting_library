@@ -128,7 +128,7 @@ export class IndicatorLegendList {
 
         const signature = [
             theme, getCurrentLanguage(), collapsed ? 'c' : 'e', toggleShown ? 't' : '-',
-            ...indicators.map((ind, i) => `${ind.id}|${ind.visible ? 1 : 0}|${ind.hiddenByInterval ? 1 : 0}|${infos[i].title}|${infos[i].params.join(' ')}|${infos[i].error ?? ''}|${infos[i].errorDetail ?? ''}|${infos[i].busy ? 1 : 0}|${infos[i].alert ?? ''}`),
+            ...indicators.map((ind, i) => `${ind.id}|${ind.visible ? 1 : 0}|${ind.hiddenByInterval ? 1 : 0}|${ind.blockedByChartType ? 1 : 0}|${infos[i].title}|${infos[i].params.join(' ')}|${infos[i].error ?? ''}|${infos[i].errorDetail ?? ''}|${infos[i].busy ? 1 : 0}|${infos[i].alert ?? ''}`),
         ].join('\n');
 
         if (signature !== this._signature) {
@@ -222,7 +222,8 @@ export class IndicatorLegendList {
     private _buildRow(ind: Indicator, info: IndicatorLegendInfo): RowRef {
         const row = document.createElement('div');
         const hiddenByInterval = ind.hiddenByInterval;
-        row.className = 'tvl-row' + (ind.visible && !hiddenByInterval ? '' : ' tvl-hidden');
+        const blocked = ind.blockedByChartType;
+        row.className = 'tvl-row' + (ind.visible && !hiddenByInterval && !blocked ? '' : ' tvl-hidden');
         row.dataset.indId = ind.id;
 
         const title = document.createElement('span');
@@ -240,6 +241,14 @@ export class IndicatorLegendList {
         }
         row.appendChild(title);
 
+        if (blocked) {
+            // suspended on Renko / Line Break (server data cannot be matched to bricks); stays in the layout
+            const note = document.createElement('span');
+            note.className = 'tvl-params';
+            note.dataset.note = 'chart-type';
+            note.textContent = t('Not available on this chart type');
+            row.appendChild(note);
+        }
         if (info.busy) {
             const busy = document.createElement('span');
             busy.className = 'tvl-params';

@@ -59,6 +59,9 @@ const defaultTrendlineOptions: Partial<ZigZagTrendlineIndicatorOptions> = {
 };
 
 export class ZigZagTrendlineIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _trendlineOptions: ZigZagTrendlineIndicatorOptions;
     private _lines: TrendlineCandidate[] = [];
     private _raw: RemoteTrendlines | null = null;

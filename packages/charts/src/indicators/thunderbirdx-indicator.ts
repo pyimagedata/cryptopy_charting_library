@@ -68,6 +68,9 @@ interface RemoteThunderbirdx {
 }
 
 export class ThunderbirdxIndicator extends PanelIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _tbxOptions: ThunderbirdxIndicatorOptions;
     private _histogram: number[] = [];
     private _histogramColors: string[] = [];

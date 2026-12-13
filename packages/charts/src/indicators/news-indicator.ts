@@ -160,6 +160,9 @@ function safeLink(link: string | undefined): string | null {
 interface Covered { a: number; b: number }
 
 export class NewsIndicator extends OverlayIndicator {
+    /** Server data is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     /** Host sets this once (page script), like SpecialForcesIndicator providers. */
     static defaultProvider: NewsProvider | null = null;
 

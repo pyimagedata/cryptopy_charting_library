@@ -483,7 +483,7 @@ export class EvoScriptOverlayIndicator extends OverlayIndicator {
         this._impl = new EvoImpl(this, this.core);
     }
 
-    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number }): void { this.core.setContext(ctx); }
+    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string }): void { this.core.setContext(ctx); }
     calculate(sourceData: BarData[]): void { this._impl.calculate(sourceData); }
     /** Hidden scripts skip runs, except ones that host an alert or are strategies (those must keep producing results) */
     protected _lazyWhenHidden(): boolean { return !this.core.keepsRunningHidden(); }
@@ -526,7 +526,7 @@ export class EvoScriptPanelIndicator extends PanelIndicator {
         this._paneHeight = 140;
     }
 
-    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number }): void { this.core.setContext(ctx); }
+    setContext(ctx: { symbol: string; timeframe: string; exchange?: string; end?: number; chartSig?: string }): void { this.core.setContext(ctx); }
     calculate(sourceData: BarData[]): void { this._impl.calculate(sourceData); }
     /** Hidden scripts skip runs, except ones that host an alert or are strategies (those must keep producing results) */
     protected _lazyWhenHidden(): boolean { return !this.core.keepsRunningHidden(); }

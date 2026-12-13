@@ -56,6 +56,9 @@ const defaultABCDPatternIndicatorOptions: Partial<ABCDPatternIndicatorOptions> =
 };
 
 export class ABCDPatternIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _abcdOptions: ABCDPatternIndicatorOptions;
     private _patterns: ABCDPattern[] = [];
     private _raw: RemoteABCD | null = null;

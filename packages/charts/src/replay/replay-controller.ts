@@ -68,6 +68,13 @@ export interface ReplayChartAdapter {
     applyTail(truncateTo: number, push: BarData[]): void;
     /** Bring the last bar to the right edge. */
     scrollToRightEdge(): void;
+    /**
+     * Derived (non-1:1) charts only: pin the box size to the source bars `bars[0..endIdx]` (the replay start) so
+     * nothing after the start leaks into it; `(null, -1)` restores the normal freeze (replay stop).
+     */
+    setReplayFreeze?(bars: readonly BarData[] | null, endIdx: number): void;
+    /** Derived (non-1:1) charts only: number of final (non-provisional) bricks now displayed; null / absent on 1:1 charts. */
+    closedBrickCount?(): number | null;
 }
 
 export const REPLAY_NOTICE_INTRABAR_UNAVAILABLE = 'intrabar-unavailable';
@@ -96,6 +103,8 @@ export class ReplayController {
     private _stepInterval: string | null = null;
     private _notice: string | null = null;
     private _cursor: number | null = null;
+    /** Cursor when the replay started (or the earliest cursor of a followed replay): the box size of brick charts is frozen up to here */
+    private _startCursor: number | null = null;
 
     private _buffer: BarData[] = [];
     private _unit: TimeUnit = 1;
@@ -210,6 +219,7 @@ export class ReplayController {
         this._selecting = false;
         this._setPlaying(false, false);
         this._cursor = barEnd(this._buffer[idx].time, spec, this._unit);
+        this._startCursor = this._cursor;
         if (!wasActive) {
             this._active = true;
             this._shownOk = false;
@@ -364,6 +374,8 @@ export class ReplayController {
         this._ib = null;
         this._closed = 0;
         this._shownOk = false;
+        this._startCursor = null;
+        this._adapter.setReplayFreeze?.(null, -1); // back to the normal box freeze before the full data is shown
         this._adapter.setBars(bars);
         this._emit();
         let result: void | Promise<void>;
@@ -441,6 +453,8 @@ export class ReplayController {
         this._followed = true;
         this._selecting = false;
         this._cursor = cursor;
+        let startMoved = false;
+        if (!wasActive || this._startCursor === null || cursor < this._startCursor) { this._startCursor = cursor; startMoved = true; }
         if (this._playing) this._setPlaying(false, false);
         if (!wasActive) {
             this._active = true;
@@ -455,6 +469,7 @@ export class ReplayController {
             this._present(true);
             this._adapter.scrollToRightEdge();
         } else {
+            if (startMoved) this.reapplyFreeze(); // followed cursor went back before the old start: re-pin the brick box
             this._present(false);
         }
         this._emit();
@@ -609,6 +624,7 @@ export class ReplayController {
         if (target === 0 && !forming && this._buffer.length > 0) this._notice = REPLAY_NOTICE_NO_DATA_AT_CURSOR;
         else if (this._notice === REPLAY_NOTICE_NO_DATA_AT_CURSOR) this._notice = null;
         if (full || !this._shownOk) {
+            this.reapplyFreeze();
             const bars = this._buffer.slice(0, target);
             if (forming) bars.push(forming);
             this._adapter.setBars(bars);
@@ -629,6 +645,41 @@ export class ReplayController {
         this._closed = target;
         this._shownOk = true;
         this._ibTrim();
+    }
+
+    /**
+     * Brick charts: (re)pin the box size to the source bars up to the replay start. Called before every full
+     * presentation and by the chart after it swapped the main series during replay.
+     */
+    reapplyFreeze(): void {
+        if (!this._active || this._startCursor === null || !this._spec || !this._adapter.setReplayFreeze) return;
+        const k = revealedCount(this._buffer, this._startCursor, this._spec, this._unit);
+        this._adapter.setReplayFreeze(this._buffer, k - 1);
+    }
+
+    /**
+     * "Next brick" (non-1:1 charts): steps one source bar at a time until at least one new final brick appeared,
+     * at most `maxBars` bars. Resolves with the number of source bars stepped. On 1:1 charts it is a plain step.
+     */
+    async stepToNextBrick(maxBars = 500): Promise<number> {
+        if (!this._active) return 0;
+        const count = this._adapter.closedBrickCount;
+        if (!count) {
+            await this.stepForward(1);
+            return 1;
+        }
+        const before = count.call(this._adapter);
+        let stepped = 0;
+        while (this._active && stepped < maxBars) {
+            const closed = this._closed;
+            if (!(closed < this._buffer.length)) break;
+            await this.stepForward(1);
+            if (this._closed === closed && !this._intrabar()) break; // no progress (stopped / raced)
+            stepped++;
+            const now = count.call(this._adapter);
+            if (before === null || now === null || now > before) break;
+        }
+        return stepped;
     }
 
     /** Memory: drop lower-TF bars older than the current chart-TF bucket (they are never needed again). */

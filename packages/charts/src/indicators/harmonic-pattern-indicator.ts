@@ -72,6 +72,9 @@ const defaults: Partial<HarmonicPatternIndicatorOptions> = {
 };
 
 export class HarmonicPatternIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _optionsEx: HarmonicPatternIndicatorOptions;
     private _patterns: HarmonicPattern[] = [];
     private _raw: RemoteHarmonic | null = null;

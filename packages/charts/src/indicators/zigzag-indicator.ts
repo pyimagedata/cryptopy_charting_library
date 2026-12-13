@@ -36,6 +36,9 @@ const defaultZigZagIndicatorOptions: Partial<ZigZagIndicatorOptions> = {
 };
 
 export class ZigZagIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _zigZagOptions: ZigZagIndicatorOptions;
     private _points: ZigZagPoint[] = [];
     private _raw: RemoteZigZag | null = null;

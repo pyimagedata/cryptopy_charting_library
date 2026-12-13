@@ -1,11 +1,13 @@
 import { TimeScale, TimeScaleOptions } from './time-scale';
 import { PriceScale, PriceScaleOptions } from './price-scale';
 import { Series } from './series';
+import { BarData } from './data';
 import { CandlestickSeries, CandlestickSeriesOptions } from './candlestick-series';
 import { LineSeries, LineSeriesOptions } from './line-series';
 import { AreaSeries, AreaSeriesOptions } from './area-series';
 import { HeikenAshiSeries, HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { StyledSeries, StyledSeriesOptions } from '../series/styled-series';
+import { DerivedBarSeries, DerivedBarSeriesOptions, DerivedKind } from '../series/derived-bar-series';
 import { ChartStyleId } from '../renderers/chart-style-helpers';
 import { Delegate } from '../helpers/delegate';
 import { displaySymbol, exchangeAlias } from '../helpers/display-aliases';
@@ -365,6 +367,12 @@ export class ChartModel {
         return series;
     }
 
+    addDerivedSeries(kind: DerivedKind, options?: Partial<DerivedBarSeriesOptions>, renko?: unknown, lineBreak?: unknown): DerivedBarSeries {
+        const series = new DerivedBarSeries(kind, options, renko, lineBreak);
+        this._addSeries(series);
+        return series;
+    }
+
     removeSeries(series: Series): void {
         const index = this._serieses.indexOf(series);
         if (index >= 0) {
@@ -381,6 +389,7 @@ export class ChartModel {
     }
 
     private _onSeriesDataChanged(): void {
+        this._syncDerivedAll();
         this._updateTimeScalePoints();
         this._updatePriceRange();
         this._invalidated.fire(InvalidateReason.Data);
@@ -407,11 +416,26 @@ export class ChartModel {
 
     // --- Updates ---
 
+    /** Resync derived (display) data of every series; cheap when the raw data did not change */
+    private _syncDerivedAll(): void {
+        for (const series of this._serieses) series.syncDerived();
+    }
+
+    /** Bars of the main series as drawn (display data) */
+    mainDisplayBars(): readonly BarData[] {
+        return (this._serieses[0]?.displayData ?? []) as readonly BarData[];
+    }
+
+    /** Raw (source) bars of the main series */
+    mainSourceBars(): readonly BarData[] {
+        return (this._serieses[0]?.data ?? []) as readonly BarData[];
+    }
+
     private _updateTimeScalePoints(): void {
-        // Find max data points across all series
+        // Find max display points across all series (display data may differ from the raw data)
         let maxPoints = 0;
         for (const series of this._serieses) {
-            maxPoints = Math.max(maxPoints, series.data.length);
+            maxPoints = Math.max(maxPoints, series.displayData.length);
         }
         this._timeScale.setPointsCount(maxPoints);
     }
@@ -480,6 +504,7 @@ export class ChartModel {
     }
 
     fullUpdate(): void {
+        this._syncDerivedAll();
         this._updateTimeScalePoints();
         this._updatePriceRange();
         this._invalidated.fire(InvalidateReason.Layout);

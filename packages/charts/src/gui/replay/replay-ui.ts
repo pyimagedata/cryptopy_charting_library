@@ -28,12 +28,18 @@ export interface ReplayUIDeps {
     /** IANA zone of the time axis ('' = browser local). */
     getTimezone(): string;
     getTheme(): 'dark' | 'light';
+    /** false on brick charts (Renko / Line Break): display bar i is not source bar i. Absent = true. */
+    isOneToOne?(): boolean;
+    /** Time (buffer unit) of the source bar behind display bar `i`; absent = the display bar's own time. */
+    displayToSourceTime?(i: number): number | null;
 }
 
 type Theme = 'dark' | 'light';
 
 const ACCENT = '#2962FF';
 const BAR_HEIGHT = 38;
+/** "Next brick" gives up after this many source bars without a new final brick */
+const NEXT_BRICK_MAX_BARS = 500;
 /** Update-interval candidates (value passed to controller.setStepInterval, label shown). */
 const STEP_INTERVALS: ReadonlyArray<{ value: string; label: string }> = [
     { value: '1m', label: '1m' },
@@ -328,12 +334,21 @@ export class ReplayUI {
         this._noDataEl = null;
     }
 
-    /** Bar index under a pane-local x (clamped to the displayed bars), or -1. */
+    /**
+     * Bar index under a pane-local x (clamped to the displayed bars), or -1. On brick charts the replay starts at a
+     * SOURCE bar, which shows all of its bricks: the index snaps to the last brick of that source bar.
+     */
     private _indexAtX(x: number): number {
         const bars = this._d.getBars();
         if (bars.length === 0) return -1;
-        const idx = Math.round(this._d.coordinateToIndex(x));
-        return Math.max(0, Math.min(bars.length - 1, idx));
+        let idx = Math.max(0, Math.min(bars.length - 1, Math.round(this._d.coordinateToIndex(x))));
+        if (this._d.isOneToOne?.() === false) {
+            const src = (bars[idx] as { srcTime?: number }).srcTime;
+            if (src !== undefined) {
+                while (idx + 1 < bars.length && (bars[idx + 1] as { srcTime?: number }).srcTime === src) idx++;
+            }
+        }
+        return idx;
     }
 
     private _insidePane(e: MouseEvent): { x: number; y: number } | null {
@@ -390,7 +405,8 @@ export class ReplayUI {
         if (!pt) return;
         const idx = this._indexAtX(pt.x);
         const bar = idx >= 0 ? this._d.getBars()[idx] : undefined;
-        if (bar) this._d.controller.start(bar.time);
+        // brick charts: start at the source bar of the picked brick (brick time = source time + k ms)
+        if (bar) this._d.controller.start(this._d.displayToSourceTime?.(idx) ?? bar.time);
     };
 
     // ------------------------------------------------------------------ control bar
@@ -453,6 +469,8 @@ export class ReplayUI {
         const selectBtn = this._mkBtn('select', `${REPLAY_ICONS.scissors}<span data-l="select"></span>${REPLAY_ICONS.chevronDown}`, '', (b) => this._openSelectMenu(b));
         const play = this._mkBtn('play', REPLAY_ICONS.play, '', () => c.togglePlay());
         const step = this._mkBtn('step', REPLAY_ICONS.stepForward, '', () => void c.stepForward(1));
+        const nextBrick = this._mkBtn('nextBrick', `${REPLAY_ICONS.stepForward}<span data-l="nextBrick"></span>`, '', () => void c.stepToNextBrick(NEXT_BRICK_MAX_BARS));
+        nextBrick.style.display = 'none';
         const speed = this._mkBtn('speed', `<span data-l="speed"></span>${REPLAY_ICONS.chevronDown}`, '', (b) => this._openSpeedMenu(b));
         const interval = this._mkBtn('interval', `<span data-l="interval"></span>${REPLAY_ICONS.chevronDown}`, '', (b) => this._openIntervalMenu(b));
         const jump = this._mkBtn('jump', REPLAY_ICONS.jumpRealtime, '', () => void c.stop());
@@ -467,7 +485,7 @@ export class ReplayUI {
         toast.style.cssText = `position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:6px 10px;border-radius:6px;background:${p.bg};color:${p.text};border:1px solid ${p.border};box-shadow:${p.shadow};font:12px ${FONT_SANS};white-space:nowrap;display:none;pointer-events:none;`;
         this._toastEl = toast;
 
-        bar.append(grip, selectBtn, this._sep(), play, step, this._sep(), speed, interval, this._sep(), time, this._sep(), jump, close, toast);
+        bar.append(grip, selectBtn, this._sep(), play, step, nextBrick, this._sep(), speed, interval, this._sep(), time, this._sep(), jump, close, toast);
         this._d.root.appendChild(bar);
         this._bar = bar;
     }
@@ -502,6 +520,15 @@ export class ReplayUI {
         b.step.title = `${t('Step forward')} (Shift + →)`;
         this._setEnabled(b.step, s.active && s.canStepForward);
 
+        // "next brick": only on brick charts (display bars != source bars)
+        const bricks = this._d.isOneToOne?.() === false;
+        if (b.nextBrick) {
+            b.nextBrick.style.display = bricks ? 'flex' : 'none';
+            this._setLabel(b.nextBrick, 'nextBrick', t('Next brick'));
+            b.nextBrick.title = t('Next brick');
+            this._setEnabled(b.nextBrick, s.active && s.canStepForward);
+        }
+
         this._setLabel(b.speed, 'speed', `${s.speed}x`);
         b.speed.title = t('Replay speed');
 
@@ -523,8 +550,10 @@ export class ReplayUI {
                 this._timeEl.textContent = formatDateTime(s.cursor * unit, this._d.getTimezone());
                 this._timeEl.title = t('Replay date');
             } else if (s.active && last) {
-                const unit = detectTimeUnit(bars);
-                this._timeEl.textContent = formatDateTime(last.time * unit, this._d.getTimezone());
+                // bricks: time = source time + k ms, always epoch ms; show the source bar's time
+                const srcTime = (last as { srcTime?: number }).srcTime;
+                const unit = srcTime !== undefined ? 1 : detectTimeUnit(bars);
+                this._timeEl.textContent = formatDateTime((srcTime ?? last.time) * unit, this._d.getTimezone());
                 this._timeEl.title = t('Replay date');
             } else {
                 this._timeEl.textContent = s.selecting ? t('Select bar') : '';

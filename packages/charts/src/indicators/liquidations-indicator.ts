@@ -144,6 +144,9 @@ async function defaultFetch(query: LiquidationsQuery, opts?: { signal?: AbortSig
 }
 
 export class LiquidationsIndicator extends PanelIndicator {
+    /** Server data is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     /** Optional: the host may replace the built-in same-origin fetch (like NewsIndicator.defaultProvider). */
     static defaultProvider: LiquidationsProvider | null = null;
 

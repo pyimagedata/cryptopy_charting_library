@@ -32,6 +32,8 @@ export interface ScriptEventLite { message: string; freq: string }
 export interface ScriptRunView {
     /** Identity of the run: other key = other data (script, inputs, symbol, timeframe) */
     key: string;
+    /** Chart-type signature of the run ('' = time bars): a brick run and a candle run are different data */
+    chartSig?: string;
     replay: boolean;
     len: number;
     lastTime: number;
@@ -40,6 +42,8 @@ export interface ScriptRunView {
     prevClose: number | null;
     /** The last bar of the run was still open when the run started */
     forming: boolean;
+    /** Brick charts: the previous brick is provisional (not closed yet): a "previous bar closed" decision must wait */
+    prevProvisional?: boolean;
     /** Bar length in seconds (null = unknown: no client side freshness check) */
     barSec: number | null;
     /** alertcondition flag of the bar at run index `bar` */
@@ -70,8 +74,9 @@ export class MemorySentStore implements SentStore {
     add(key: string): void { this._set.add(key); }
 }
 
-export function sentKey(alertId: string, barTime: number): string {
-    return `${alertId}:${barTime}`;
+/** (alert, bar) de-dup key. Brick runs add their chart-type signature: brick times (source time + k ms) must not collide with candle bar times. */
+export function sentKey(alertId: string, barTime: number, chartSig = ''): string {
+    return chartSig ? `${alertId}:${barTime}:${chartSig}` : `${alertId}:${barTime}`;
 }
 
 /** The server accepts bars up to 2 bar lengths old and 1 bar length ahead; the client mirrors that. */
@@ -131,15 +136,17 @@ export class ScriptAlertEvaluator {
             }
             if (run.lastTime < st.lastSeen) continue; // older data than already seen (lagging / replaced): ignore
             const push = (barTime: number, message: string, price: number): void => {
-                const key = sentKey(spec.id, barTime);
+                const key = sentKey(spec.id, barTime, run.chartSig ?? '');
                 if (this._sent.has(key)) return;
                 if (barTime < st!.armedBar) return;
                 if (!isFresh(barTime, nowSec, run.barSec)) return;
                 this._sent.add(key);
                 out.push({ alertId: spec.id, barTime, message, price });
             };
+            // brick charts: a provisional previous brick has not closed yet; decide on a later run (lastSeen is not advanced)
+            const waitClose = !!run.chartSig && run.prevProvisional === true;
             // a new bar opened: the previous bar just closed
-            if (run.lastTime > st.lastSeen && run.prevTime !== null && run.len >= 2 && run.prevTime > st.closedDone) {
+            if (!waitClose && run.lastTime > st.lastSeen && run.prevTime !== null && run.len >= 2 && run.prevTime > st.closedDone) {
                 st.closedDone = run.prevTime;
                 if (run.prevTime !== st.suppressed) {
                     const hit = this._hit(spec, run, run.len - 2, true);
@@ -150,7 +157,7 @@ export class ScriptAlertEvaluator {
                 const hit = this._hit(spec, run, run.len - 1, false);
                 if (hit !== null) push(run.lastTime, hit, run.lastClose);
             }
-            st.lastSeen = run.lastTime;
+            if (!waitClose) st.lastSeen = run.lastTime;
         }
         return out;
     }

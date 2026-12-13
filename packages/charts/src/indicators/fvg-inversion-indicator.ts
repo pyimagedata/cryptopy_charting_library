@@ -79,6 +79,9 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class FvgInversionIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _fOptions: FvgInversionIndicatorOptions;
     private _boxes: FvgBox[] = [];
     private _raw: RemoteFvgInversion | null = null;

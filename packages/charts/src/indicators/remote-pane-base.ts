@@ -67,6 +67,9 @@ export function retryDelayMs(streak: number, pollMs: number): number {
  *  - 4xx answers block the context until it changes.
  */
 export abstract class RemotePaneIndicator extends PanelIndicator {
+    /** Server data is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     protected _ctx: RemoteContext | null = null;
     protected _gen = 0;
     protected _abort: AbortController | null = null;

@@ -8,7 +8,6 @@ import { Series, SeriesType } from '../model/series';
 import { CandlestickSeries } from '../model/candlestick-series';
 import { LineSeries } from '../model/line-series';
 import { AreaSeries } from '../model/area-series';
-import { HeikenAshiSeries } from '../series/heiken-ashi-series';
 import { CandlestickRenderer } from '../renderers/candlestick-renderer';
 import { LineRenderer } from '../renderers/line-renderer';
 import { isBarColorTarget } from '../renderers/chart-style-helpers';
@@ -752,7 +751,7 @@ export class PaneWidget implements Disposable {
                 const lp = drawing.lineProps;
                 const statsVisible = lp.alwaysShowStats || selectedOrCreating || hoveredDrawingId === drawing.id;
                 const statsLines = statsVisible && cssPts.length >= 2
-                    ? computeDrawingStats(lp, drawing.points.slice(0, 2), cssPts.slice(0, 2), this._model.serieses[0]?.data ?? [], timeToPixel, 2, this._model.symbol)
+                    ? computeDrawingStats(lp, drawing.points.slice(0, 2), cssPts.slice(0, 2), this._model.mainDisplayBars(), timeToPixel, 2, this._model.symbol)
                     : [];
                 drawChannelLinesTool(ctx, drawing, cssPts, canvasWidth / dpr, canvasHeight / dpr, dpr, selectedOrCreating, statsLines);
                 continue;
@@ -766,7 +765,7 @@ export class PaneWidget implements Disposable {
 
             // Tahmin araclari (Pozisyon Tahmini, Bar Deseni, Hayalet Akis): barlardan / sentetik, css px
             if (drawing instanceof PositionForecastDrawing || drawing instanceof BarsPatternDrawing || drawing instanceof GhostFeedDrawing) {
-                drawing.setBarData(this._model.serieses[0]?.data ?? []);
+                drawing.setBarData(this._model.mainDisplayBars());
                 const cssPts = pixelPoints.map(p => ({ x: p.x / dpr, y: p.y / dpr }));
                 const selected = drawing.state === 'selected' || drawing.state === 'creating';
                 if (drawing instanceof PositionForecastDrawing) {
@@ -781,7 +780,7 @@ export class PaneWidget implements Disposable {
 
             // Hacim tabanli araclar: ana serinin barlarindan hesaplanir
             if (drawing instanceof AnchoredVwapDrawing || drawing instanceof VolumeProfileDrawing) {
-                drawing.setBarData(this._model.serieses[0]?.data ?? []);
+                drawing.setBarData(this._model.mainDisplayBars());
                 const selected = drawing.state === 'selected' || drawing.state === 'creating';
                 if (drawing instanceof AnchoredVwapDrawing) {
                     drawAnchoredVwap(ctx, drawing, timeToPixel, priceToPixel, canvasWidth / dpr, canvasHeight / dpr, dpr, selected);
@@ -844,7 +843,7 @@ export class PaneWidget implements Disposable {
 
                     const isSelected = drawing.state === 'selected' || drawing.state === 'creating';
                     // Fiyat, seri hassasiyetiyle (son 100 mumun ondalik sayisi) bicimlenir
-                    const plData = this._model.serieses[0]?.data ?? [];
+                    const plData = this._model.mainDisplayBars();
                     const plPrecision = estimatePricePrecision(plData.slice(-100).map((d: any) => Number(d.close ?? d.value)), 2);
                     drawPriceLabel(ctx, priceLabelDrawing, pixelPoints[0], drawing.points[0].price, dpr, isSelected, plPrecision);
                 }
@@ -891,7 +890,7 @@ export class PaneWidget implements Disposable {
                     ? computeDrawingStats(
                         lp, drawing.points,
                         pixelPoints.map(p => ({ x: p.x / dpr, y: p.y / dpr })),
-                        this._model.serieses[0]?.data ?? [],
+                        this._model.mainDisplayBars(),
                         timeToPixel,
                         2,
                         this._model.symbol
@@ -913,7 +912,7 @@ export class PaneWidget implements Disposable {
                     ? computeDrawingStats(
                         lp, drawing.points,
                         pixelPoints.map(p => ({ x: p.x / dpr, y: p.y / dpr })),
-                        this._model.serieses[0]?.data ?? [],
+                        this._model.mainDisplayBars(),
                         timeToPixel,
                         2,
                         this._model.symbol
@@ -946,7 +945,7 @@ export class PaneWidget implements Disposable {
                     const regressionTrend = drawing as RegressionTrendDrawing;
                     regressionTrend.setPixelPoints(pixelPoints.map(p => ({ x: p.x / dpr, y: p.y / dpr })));
                     const showControlPoints = drawing.state === 'selected' || drawing.state === 'creating';
-                    drawRegressionTrend(ctx, pixelPoints, regressionTrend, dpr, showControlPoints, canvasWidth, timeToPixel, priceToPixel, [...(this._model.serieses[0]?.data || [])]);
+                    drawRegressionTrend(ctx, pixelPoints, regressionTrend, dpr, showControlPoints, canvasWidth, timeToPixel, priceToPixel, [...this._model.mainDisplayBars()]);
                 }
             } else if (drawing.type === 'brush') {
                 if (pixelPoints.length >= 2) {
@@ -1046,7 +1045,7 @@ export class PaneWidget implements Disposable {
                     const showControlPoints = drawing.state === 'selected' || drawing.state === 'creating';
                     drawLongPosition(ctx, positionDrawing, pixelPoints, dpr, showControlPoints, priceToPixel, {
                         symbol: this._model.symbol,
-                        data: this._model.serieses[0]?.data ?? [],
+                        data: this._model.mainDisplayBars(),
                         hovered: hoveredDrawingId === drawing.id,
                     });
                 }
@@ -1057,7 +1056,7 @@ export class PaneWidget implements Disposable {
                     const showControlPoints = drawing.state === 'selected' || drawing.state === 'creating';
                     drawShortPosition(ctx, positionDrawing, pixelPoints, dpr, showControlPoints, priceToPixel, {
                         symbol: this._model.symbol,
-                        data: this._model.serieses[0]?.data ?? [],
+                        data: this._model.mainDisplayBars(),
                         hovered: hoveredDrawingId === drawing.id,
                     });
                 }
@@ -1075,8 +1074,8 @@ export class PaneWidget implements Disposable {
                     const showControlPoints = drawing.state === 'selected' || drawing.state === 'creating';
 
                     // Calculate bar count and volume
-                    const mainSeries = this._model.serieses[0];
-                    if (mainSeries && mainSeries.data.length > 0) {
+                    const mainBars = this._model.mainDisplayBars();
+                    if (mainBars.length > 0) {
                         const p1 = drawing.points[0];
                         const p2 = drawing.points[1];
                         const startTime = Math.min(p1.time, p2.time);
@@ -1084,7 +1083,7 @@ export class PaneWidget implements Disposable {
 
                         let barCount = 0;
                         let totalVolume = 0;
-                        for (const item of mainSeries.data) {
+                        for (const item of mainBars) {
                             if (item.time >= startTime && item.time <= endTime) {
                                 barCount++;
                                 totalVolume += (item as any).volume || 0;
@@ -1103,8 +1102,8 @@ export class PaneWidget implements Disposable {
                     const showControlPoints = drawing.state === 'selected' || drawing.state === 'creating';
 
                     // Calculate bar count and volume
-                    const mainSeries = this._model.serieses[0];
-                    if (mainSeries && mainSeries.data.length > 0) {
+                    const mainBars = this._model.mainDisplayBars();
+                    if (mainBars.length > 0) {
                         const p1 = drawing.points[0];
                         const p2 = drawing.points[1];
                         const startTime = Math.min(p1.time, p2.time);
@@ -1112,7 +1111,7 @@ export class PaneWidget implements Disposable {
 
                         let barCount = 0;
                         let totalVolume = 0;
-                        for (const item of mainSeries.data) {
+                        for (const item of mainBars) {
                             if (item.time >= startTime && item.time <= endTime) {
                                 barCount++;
                                 totalVolume += (item as any).volume || 0;
@@ -1191,7 +1190,7 @@ export class PaneWidget implements Disposable {
             }
 
             legendBarIndex = barIndex as number;
-            const mainSeriesData = mainSeries instanceof HeikenAshiSeries ? mainSeries.haData : mainSeries.data;
+            const mainSeriesData = mainSeries.displayData;
             const bar = mainSeriesData[barIndex];
             const prevBar = barIndex > 0 ? mainSeriesData[barIndex - 1] : null;
 

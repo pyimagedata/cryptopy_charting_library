@@ -48,6 +48,8 @@ const CHART_STYLE_ICONS = {
     hlcArea: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9l6 3 6-5 8 4"/><path d="M4 21l6-3 6 1 8-4"/><path d="M4 15l6-1 6-2 8 1" stroke-dasharray="2 2"/><path d="M4 9l6 3 6-5 8 4v3l-8-1-6 2-6 1z" fill="currentColor" fill-opacity="0.25" stroke="none"/></svg>`,
     baseline: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h22" stroke-dasharray="2 2" opacity="0.6"/><path d="M4 18l6 3 5-8 4 2 5-8"/><path d="M4 14v4l6 3 3-5z" fill="currentColor" fill-opacity="0.3" stroke="none"/></svg>`,
     columns: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 23V14M11 23V9M16 23V16M21 23V6" stroke-width="3"/></svg>`,
+    renko: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="16.5" width="5" height="5"/><rect x="10.5" y="11.5" width="5" height="5"/><rect x="16.5" y="6.5" width="5" height="5"/><rect x="22" y="11.5" width="3" height="5" opacity="0.6"/></svg>`,
+    lineBreak: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="14.5" width="4" height="7"/><rect x="11.5" y="8.5" width="4" height="6"/><rect x="17.5" y="5.5" width="4" height="3"/><rect x="23" y="8.5" width="3" height="10" opacity="0.6"/></svg>`,
     highLow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="4" height="16"/><rect x="13" y="10" width="4" height="10" fill="currentColor"/><rect x="20" y="5" width="4" height="12"/></svg>`,
 };
 
@@ -707,6 +709,8 @@ export class ToolbarWidget {
             'baseline': { icon: CHART_STYLE_ICONS.baseline, title: t('Baseline') },
             'columns': { icon: CHART_STYLE_ICONS.columns, title: t('Columns') },
             'high-low': { icon: CHART_STYLE_ICONS.highLow, title: t('High-Low') },
+            'renko': { icon: CHART_STYLE_ICONS.renko, title: t('Renko') },
+            'line-break': { icon: CHART_STYLE_ICONS.lineBreak, title: t('Line break') },
         };
         return CHART_TYPE_GROUPS.flat().map((type) => ({ type, ...info[type] }));
     }

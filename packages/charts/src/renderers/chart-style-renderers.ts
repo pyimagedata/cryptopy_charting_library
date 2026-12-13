@@ -27,7 +27,7 @@ abstract class BaseStyleRenderer {
     protected get _o() { return this._series.styledOptions; }
 
     protected _prevClose(bar: BarWithCoordinates): number | null {
-        const p = this._series.data[(bar.index as number) - 1];
+        const p = this._series.displayData[(bar.index as number) - 1];
         return p ? p.close : null;
     }
 

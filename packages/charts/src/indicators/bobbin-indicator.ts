@@ -66,6 +66,9 @@ function rgbaFrom(color: string, alpha: number): string {
 }
 
 export class BobbinIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _bOptions: BobbinIndicatorOptions;
     private _bobbins: Bobbin[] = [];
     private _raw: { bobbins: RemoteBobbin[] } | null = null;

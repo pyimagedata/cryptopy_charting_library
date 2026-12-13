@@ -96,6 +96,8 @@ export abstract class Indicator {
      */
     private _calcStale = false;
     private _calcRunning = false;
+    /** The chart type is not time-based (Renko / Line Break) and this indicator matches server data to bars by time */
+    private _blockedByChartType = false;
 
     constructor(options: Partial<IndicatorOptions> = {}) {
         this._options = { ...defaultIndicatorOptions, ...options };
@@ -221,7 +223,30 @@ export abstract class Indicator {
      */
     get shown(): boolean {
         if (!this._options.visible) return false;
+        if (this._blockedByChartType) return false;
         return isVisibleOnTimeframe(this._options.intervalsVisibilities, this._parsedTimeframe);
+    }
+
+    /**
+     * True for indicators that match server-side data to bars by TIME (funding, open interest, liquidations, news...):
+     * meaningless on Renko / Line Break bricks. Such indicators are suspended there (not removed, `visible` untouched).
+     */
+    protected requiresTimeBars(): boolean {
+        return false;
+    }
+
+    /** Suspended because the chart type is not time-based (see requiresTimeBars); the legend shows a note */
+    get blockedByChartType(): boolean {
+        return this._blockedByChartType;
+    }
+
+    /** Pushed by the chart widget: false on chart types whose display bars are not time bars (Renko, Line Break) */
+    setChartTimeBased(timeBased: boolean): void {
+        const blocked = !timeBased && this.requiresTimeBars();
+        if (blocked === this._blockedByChartType) return;
+        this._blockedByChartType = blocked;
+        // unblocked: the chart's data push that follows (or the _draw safety net) catches up a stale compute
+        this._dataChanged.fire();
     }
 
     /** The current chart interval is outside the "visibility on intervals" settings (eye state ignored) */

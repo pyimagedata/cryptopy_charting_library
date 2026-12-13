@@ -115,6 +115,9 @@ const PIVOT_LEVELS = [
 const DATA_VALUE_COUNT = 32;
 
 export class DeMarkPivotIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _pivotOptions: DeMarkPivotIndicatorOptions;
     private _raw: RemoteDeMark | null = null;
     private _obvIndex: Map<number, number> = new Map();

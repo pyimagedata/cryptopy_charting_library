@@ -200,6 +200,9 @@ interface Cells {
 }
 
 export class LiqHeatmapIndicator extends OverlayIndicator {
+    /** Server data is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     /** Host sets this once (page script), like NewsIndicator.defaultProvider. Backend path: only 3m + BTCUSDT/ETHUSDT. */
     static defaultProvider: LiqHeatmapProvider | null = null;
 

@@ -71,6 +71,9 @@ const defaults: Partial<TrendlineBreakoutIndicatorOptions> = {
 };
 
 export class TrendlineBreakoutIndicator extends OverlayIndicator {
+    /** Server result is matched to bars by time: suspended on Renko / Line Break (see Indicator.requiresTimeBars) */
+    protected requiresTimeBars(): boolean { return true; }
+
     private _optionsEx: TrendlineBreakoutIndicatorOptions;
     private _matches: TrendlineBreakoutMatch[] = [];
     private _raw: RemoteBreakouts | null = null;
