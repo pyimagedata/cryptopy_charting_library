@@ -104,6 +104,24 @@ export abstract class Indicator {
         if (!this._options.id) {
             this._options.id = `${this._options.name}_${Date.now()}`;
         }
+        this._guardCalculate();
+    }
+
+    /**
+     * Base-class guarantee: calculate() never runs while the indicator is hidden, whoever calls it (a subclass
+     * that overrides setData, a setting handler, the host, a draft). A skipped call only marks the indicator
+     * stale; the pending compute runs on show / ensureCalculated() through _runPending (which bypasses the guard).
+     */
+    private _guardCalculate(): void {
+        const impl = this.calculate;
+        this.calculate = (sourceData: BarData[]): void => {
+            if (!this._calcRunning && this._skipCalc()) {
+                this._sourceData = sourceData; // the latest bars win when it catches up
+                this._calcStale = true;
+                return;
+            }
+            impl.call(this, sourceData);
+        };
     }
 
     /**

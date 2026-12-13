@@ -1217,7 +1217,7 @@ export class PaneWidget implements Disposable {
                 }
 
                 ohlcText = `
-                    <span style="margin-left: 12px; color: ${labelColor}; font-size: 12px;">O<span style="color: ${priceColor}; margin-left: 2px;">${format(bar.open)}</span></span>
+                    <span style="margin-left: 12px; color: ${labelColor}; font-size: 12px;">O<span style="color: ${priceColor}; margin-left: 2px;">${format(typeof (bar as unknown as { realOpen?: number }).realOpen === 'number' ? (bar as unknown as { realOpen: number }).realOpen : bar.open)}</span></span>
                     <span style="margin-left: 8px; color: ${labelColor}; font-size: 12px;">H<span style="color: ${priceColor}; margin-left: 2px;">${format(bar.high)}</span></span>
                     <span style="margin-left: 8px; color: ${labelColor}; font-size: 12px;">L<span style="color: ${priceColor}; margin-left: 2px;">${format(bar.low)}</span></span>
                     <span style="margin-left: 8px; color: ${labelColor}; font-size: 12px;">C<span style="color: ${priceColor}; margin-left: 2px;">${format(bar.close)}</span></span>

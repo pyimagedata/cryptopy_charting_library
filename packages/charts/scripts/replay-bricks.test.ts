@@ -84,31 +84,32 @@ await test('replay cursor k: displayed bricks equal the full-history bricks of s
     }
 });
 
-await test('ATR box at replay start uses only bars <= start; stays fixed while stepping', async () => {
+await test('ATR (last) box in replay = the normal chart box (all loaded data), fixed while stepping', async () => {
     const { s, rc } = setup('renko', { boxMethod: 'atr', atrLength: 14 });
     const live = s.boxSize;
     assert.ok(live > 0);
     assert.ok(rc.start(bars[START].time as number));
     const atStart = s.boxSize;
     assert.ok(s.replayFrozen);
-    assert.ok(atStart > 0 && atStart < live * 0.8, `start ${atStart} vs live ${live}`);
+    assert.equal(atStart, live, `start ${atStart} vs live ${live}`);
     await rc.stepForward(5);
-    assert.equal(s.boxSize, atStart);
+    assert.equal(s.boxSize, live);
     await rc.stepForward(50);
-    assert.equal(s.boxSize, atStart);
+    assert.equal(s.boxSize, live);
     rc.stop();
     assert.equal(s.replayFrozen, false);
+    assert.equal(s.boxSize, live);
 });
 
-await test('percentage box at replay start uses the close of the start bar', async () => {
+await test('percentage box in replay = the normal chart box (close of the last loaded bar)', async () => {
     const { s, rc } = setup('renko', { boxMethod: 'percentage', percent: 1 });
     const live = s.boxSize;
     assert.ok(rc.start(bars[START].time as number));
     const atStart = s.boxSize;
-    assert.ok(Math.abs(atStart - bars[START].close * 0.01) / atStart < 0.02, `${atStart} vs ${bars[START].close * 0.01}`);
-    assert.notEqual(atStart, live);
+    assert.equal(atStart, live);
+    assert.ok(Math.abs(atStart - bars[bars.length - 1].close * 0.01) / atStart < 1e-9);
     await rc.stepForward(30);
-    assert.equal(s.boxSize, atStart);
+    assert.equal(s.boxSize, live);
 });
 
 await test('stepToNextBrick advances until a new closed brick appears', async () => {
@@ -202,25 +203,31 @@ await test('ZigZag (bars mode) is blocked until the host supports bars; Judas Sw
     } finally { RemoteIndicators.supportsBars = false; }
 });
 
-await test('replay start inside the first atrLength bars: ATR box falls back to a partial window, chart not blank', async () => {
+await test('replay start inside the first atrLength bars: same box as the normal chart, chart not blank', async () => {
     const { s, rc } = setup('renko', { boxMethod: 'atr', atrLength: 14 });
+    const live = s.boxSize;
     assert.ok(rc.start(bars[5].time as number));
     assert.equal(s.error, undefined);
-    const b0 = s.boxSize;
-    assert.ok(b0 > 0, 'box ' + b0);
-    // no leak: wild later bars in the buffer do not change it
+    assert.equal(s.boxSize, live);
+    await rc.stepForward(3);
+    assert.equal(s.boxSize, live, 'stays fixed while stepping');
+    // the series API still supports limiting the box to bars[0..endIdx]: later bars do not leak into it
     const wild = new DerivedBarSeries('renko', {}, { boxMethod: 'atr', atrLength: 14 });
     wild.setContext('AAA|1', 0);
-    wild.setData(bars.map((b, i) => (i > 5 ? { ...b, high: b.high + 900, low: b.low - 900 } : b)));
     wild.setReplayFreeze(bars.map((b, i) => (i > 5 ? { ...b, high: b.high + 900, low: b.low - 900 } : b)), 5);
     wild.setData(bars.slice(0, 6));
-    assert.equal(wild.boxSize, b0);
-    await rc.stepForward(3);
-    assert.equal(s.boxSize, b0, 'stays fixed while stepping');
-    // < 2 bars: still an error, surfaced by the series
+    const plain = new DerivedBarSeries('renko', {}, { boxMethod: 'atr', atrLength: 14 });
+    plain.setContext('AAA|1', 0);
+    plain.setReplayFreeze(bars, 5);
+    plain.setData(bars.slice(0, 6));
+    assert.ok(wild.boxSize > 0);
+    assert.equal(wild.boxSize, plain.boxSize);
     rc.stop();
-    assert.ok(rc.start(bars[0].time as number));
-    assert.equal(s.error, 'invalid-box-size');
+    // a single loaded bar cannot give an ATR: error, not a crash
+    const one = new DerivedBarSeries('renko', {}, { boxMethod: 'atr', atrLength: 14 });
+    one.setContext('AAA|1', 0);
+    one.setData(bars.slice(0, 1));
+    assert.equal(one.error, 'invalid-box-size');
 });
 
 await test('Evo core: a forming -> final flip of the last brick counts as a new bar and runs (also via the close timer)', async () => {

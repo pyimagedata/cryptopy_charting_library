@@ -31,6 +31,7 @@ abstract class DerivedRenderer implements BarColorTarget {
 
     protected abstract _bodyWidth(barSpacing: number, hpr: number): number;
     protected abstract _drawWick(): boolean;
+    protected _useRealOpen(): boolean { return false; }
 
     draw(scope: Scope, bars: BarWithCoordinates[], _bg?: string, barSpacing = 6): void {
         const { context: ctx, horizontalPixelRatio: hpr, verticalPixelRatio: vpr } = scope;
@@ -46,7 +47,13 @@ abstract class DerivedRenderer implements BarColorTarget {
             const color = (this.barColor && this.barColor(bar.index as number)) || base;
             ctx.globalAlpha = d.provisional ? PROVISIONAL_ALPHA : 1;
             const x = Math.round(bar.x * hpr);
-            const op = Math.round((bar.openY ?? 0) * vpr);
+            // openMode 'real': the body runs from the real open to the close (colour stays the brick direction). The real open
+            // is clamped to the brick's [low, high] range (= what autoscale knows), so the body never leaves the scaled area.
+            let opY = bar.realOpenY !== undefined && this._useRealOpen() ? bar.realOpenY : (bar.openY ?? 0);
+            if (bar.realOpenY !== undefined && this._useRealOpen() && bar.highY !== undefined && bar.lowY !== undefined) {
+                opY = Math.min(Math.max(opY, Math.min(bar.highY, bar.lowY)), Math.max(bar.highY, bar.lowY));
+            }
+            const op = Math.round(opY * vpr);
             const cl = Math.round((bar.closeY ?? 0) * vpr);
             const top = Math.min(op, cl);
             const h = Math.max(1, Math.max(op, cl) - top);
@@ -78,7 +85,11 @@ export class RenkoRenderer extends DerivedRenderer {
         return Math.max(1, Math.floor(barSpacing * hpr) - Math.max(1, Math.floor(hpr)));
     }
     protected _drawWick(): boolean {
-        return this._series.renkoSettings.wicks === true;
+        const s = this._series.renkoSettings;
+        return s.wickMode !== undefined ? s.wickMode !== 'off' : s.wicks === true;
+    }
+    protected _useRealOpen(): boolean {
+        return this._series.renkoSettings.openMode === 'real';
     }
 }
 

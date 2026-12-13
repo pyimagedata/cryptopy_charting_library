@@ -2,7 +2,7 @@
 //   node scripts/run-indicator-hidden-calc-test.mjs
 import assert from 'node:assert/strict';
 import type { BarData } from '../src/model/types';
-import { Indicator } from '../src/indicators/indicator';
+import { Indicator, OverlayIndicator } from '../src/indicators/indicator';
 import { AutoFibIndicator } from '../src/indicators/auto-fib-indicator';
 import { ABCDPatternIndicator } from '../src/indicators/abcd-pattern-indicator';
 import { CandlestickPatternsIndicator } from '../src/indicators/candlestick-patterns-indicator';
@@ -156,6 +156,41 @@ for (const [name, Ctor] of CLASSES) {
         assert.ok(a === b, `stale output after show, first diff @${d}: got ...${a.slice(Math.max(0, d - 60), d + 80)} expected ...${b.slice(Math.max(0, d - 60), d + 80)}`);
     });
 }
+
+// A typical draft: overrides setData, calls calculate() itself (also from its setting handler), never uses _recalc
+class DraftLike extends OverlayIndicator {
+    runs = 0; runsHidden = 0; out: number[] = [];
+    constructor() { super({ name: 'DraftLike' }); }
+    setData(d: BarData[]): void { (this as any)._sourceData = d; this.calculate(d); this.dataChanged.fire(); }
+    setSettingValue(_k: string, _v: any): boolean { const sd = (this as any)._sourceData; if (sd.length) this.calculate(sd); return true; }
+    calculate(d: BarData[]): void {
+        this.runs++; if (!this.shown) this.runsHidden++;
+        this.out = d.map(b => b.close);
+        (this as any)._data = d.map(b => ({ time: b.time, value: b.close }));
+    }
+    getDescription(): string { return 'draft'; }
+}
+
+test('draft-like subclass (overrides setData, calls calculate itself): idle while hidden, catches up when shown', () => {
+    const d = new DraftLike();
+    d.setVisible(false);
+    d.setData(base); d.setData(base.slice(0, 250)); d.setSettingValue('x', 1);
+    d.calculate(base); // host-style direct call
+    assert.equal(d.runs, 0, `calculate body ran ${d.runs}x while hidden`);
+    d.setVisible(true);
+    assert.equal(d.runs, 1, 'must compute once, immediately, on show');
+    assert.equal(d.out.length, 300);
+    assert.equal(d.runsHidden, 0);
+    // visible again: direct calls run normally
+    d.calculate(base.slice(0, 100));
+    assert.equal(d.runs, 2);
+    // hidden reader (alert / MCP) computes on demand
+    d.setVisible(false);
+    d.setData(base);
+    assert.equal(d.runs, 2);
+    assert.equal(d.data.length, 300);
+    assert.equal(d.runs, 3);
+});
 
 test('hidden by intervals: no calculate, computes on timeframe match', () => {
     const ind = new RSIIndicator();

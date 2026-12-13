@@ -11,8 +11,7 @@ import { AreaSeries, AreaSeriesOptions } from '../model/area-series';
 import { HeikenAshiSeries, HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { StyledSeries, StyledSeriesOptions } from '../series/styled-series';
 import { DerivedBarSeries, DerivedBarSeriesOptions } from '../series/derived-bar-series';
-import { roundBoxSize } from '../series/derived/derived-settings';
-import { resolveRenkoBox } from '../series/derived/renko';
+import { defaultRenkoSettings, renkoBoxKeysEqual, restoreDerivedState, splitAutoRenkoBox, withAutoRenkoBox } from '../series/derived/derived-settings';
 import { ChartTypeId, isChartStyleId, isDerivedTypeId } from '../renderers/chart-style-helpers';
 import { ChartStyleState, StyleOptions, normalizeChartStyleState, sanitizeStyleOptions, chartTypeHasStyleRows, STYLE_SCHEMA } from '../renderers/chart-style-state';
 import { BarData, LineData } from '../model/data';
@@ -887,7 +886,8 @@ export class ChartWidget implements Disposable {
         for (const [id, o] of Object.entries(state.styles)) {
             if (id !== 'candles' && id !== 'heiken-ashi' && o) this._typeStyleOverrides[id as ChartTypeId] = { ...o };
         }
-        this._derivedStyleState = state.derived;
+        // a Renko layout saved before the variants existed has no renko object: keep its old look (ATR 14), not the new default
+        this._derivedStyleState = restoreDerivedState(state.type, state.derived);
         const typeChanged = state.type !== this._activeChartType;
         this._onChartTypeChange(state.type, false);
         if (typeChanged) this._chartTypeChanged.fire(state.type); // UI sync only; the style event stays silent
@@ -1036,6 +1036,8 @@ export class ChartWidget implements Disposable {
     /** Force the price precision (decimal places) for axis, labels and legend; null = auto from data. */
     setPricePrecision(precision: number | null): void {
         this._model.setPricePrecision(precision);
+        const main = this._model.serieses[0];
+        if (main instanceof DerivedBarSeries) main.setPrecisionOverride(this._model.pricePrecisionOverride);
     }
 
     alertTheme(): 'light' | 'dark' {
@@ -1364,6 +1366,7 @@ export class ChartWidget implements Disposable {
     private _syncDerivedContext(series: unknown): void {
         if (!(series instanceof DerivedBarSeries)) return;
         const tf = this._model.timeframe;
+        series.setPrecisionOverride(this._model.pricePrecisionOverride);
         series.setContext(`${this._model.symbol}|${this._currentExchange || this._model.exchange}|${tf}`, this._parseTimeframeToMs(tf));
     }
 
@@ -2760,13 +2763,19 @@ export class ChartWidget implements Disposable {
             case 'renko':
             case 'line-break': {
                 const o = this._candlestickStyleOverrides;
+                // a chart that switches to Renko now records the new default explicitly (so a reload never mistakes it for an old layout)
+                if (type === 'renko' && !(this._derivedStyleState && 'renko' in this._derivedStyleState)) {
+                    this._derivedStyleState = { ...(this._derivedStyleState ?? {}), renko: defaultRenkoSettings() };
+                }
                 const d = (this._derivedStyleState ?? {}) as Record<string, unknown>;
+                const split = splitAutoRenkoBox(d); // a stored auto box seeds the series; a user-typed box stays in the settings
                 newSeries = this._model.addDerivedSeries(type, {
                     ...(o.upColor ? { upColor: o.upColor } : {}),
                     ...(o.downColor ? { downColor: o.downColor } : {}),
                     ...this._typeStyleOverrides[type],
-                } as Partial<DerivedBarSeriesOptions>, d.renko, d.lineBreak);
+                } as Partial<DerivedBarSeriesOptions>, split.renko, d.lineBreak);
                 this._syncDerivedContext(newSeries);
+                if (split.seed && newSeries instanceof DerivedBarSeries) newSeries.seedAutoBox(split.seed.box, split.seed.key);
                 break;
             }
             case 'candles':
@@ -4134,12 +4143,28 @@ export class ChartWidget implements Disposable {
         return (t > 1e11 ? t : t * 1000) + ms > Date.now();
     }
 
+    /**
+     * Auto box (Traditional, boxSize unset): once a derive resolved a box, write it with its symbol / timeframe key into the
+     * persisted derived state so a reload keeps it. Written once per context (a new symbol / timeframe re-derives and replaces it);
+     * a user-typed box is never touched; skipped during replay.
+     */
+    private _persistAutoRenkoBox(main: unknown): void {
+        if (!(main instanceof DerivedBarSeries) || main.kind !== 'renko' || this._replay.active) return;
+        const next = withAutoRenkoBox(this._derivedStyleState, main.renkoSettings, main.error ? NaN : main.boxSize, main.contextKey);
+        if (!next) return;
+        this._derivedStyleState = next;
+        // later re-freezes (replay start / stop, dialog edits) reuse this stored box for this context
+        main.seedAutoBox(main.boxSize, main.contextKey);
+        this._fireChartStyleChanged();
+    }
+
     /** Renko / Line Break: tell the user why the chart is empty (derive error) or cut (brick cap) */
     private _updateDerivedNotice(main: unknown): void {
         let msg: string | null = null;
-        const d = main as { error?: string; truncated?: boolean; isOneToOne?: boolean } | undefined;
+        const d = main as { error?: string; truncated?: boolean; isOneToOne?: boolean; renkoSettings?: { style?: string }; kind?: string } | undefined;
         if (d && d.isOneToOne === false) {
-            if (d.error === 'box-too-small') msg = t('Box size is too small for this price range: increase it');
+            if (d.error === 'invalid-box-size' && d.kind === 'renko' && d.renkoSettings?.style === 'unirenko') msg = t('UniRenko needs the symbol price step, which is not known yet');
+            else if (d.error === 'box-too-small') msg = t('Box size is too small for this price range: increase it');
             else if (d.error) msg = t('Box size is not valid: set a box size / ATR length / percentage');
             else if (d.truncated) msg = t('Too many bricks: only the newest are shown');
         }
@@ -4174,7 +4199,7 @@ export class ChartWidget implements Disposable {
         const verChanged = main !== this._tsSeries || ver !== this._tsDerivedVersion;
         this._tsSeries = main;
         this._tsDerivedVersion = ver;
-        if (verChanged) this._updateDerivedNotice(main);
+        if (verChanged) { this._updateDerivedNotice(main); this._persistAutoRenkoBox(main); }
         if (n === ts.length && (n === 0 || data[n - 1].time === ts[n - 1])) {
             if (!verChanged || n === 0) return;
             // derived display data was rebuilt: verify the times in place (cheap, no allocation)
@@ -4650,21 +4675,32 @@ export class ChartWidget implements Disposable {
             const hadOverrides = this._typeStyleOverrides[kind];
             const hadDerived = this._derivedStyleState ? JSON.parse(JSON.stringify(this._derivedStyleState)) as Record<string, unknown> : undefined;
             this._chartSettingsModal.showDerivedStyle(kind, rawStyle, rawRenko, rawLineBreak, () => {
-                const box = resolveRenkoBox(series.data, { boxMethod: 'atr', atrLength: series.renkoSettings.atrLength ?? 14, source: 'close' }, {});
-                const r = roundBoxSize(box, series.pricePrecision);
-                return Number.isFinite(r) ? r : null;
+                // the resolved auto box (Traditional, unset) for the "Auto (x)" placeholder
+                const rs = series.renkoSettings;
+                const b = series.boxSize;
+                return rs.boxMethod === 'traditional' && !(rs.boxSize !== undefined && rs.boxSize > 0) && !series.error && b > 0 ? b : null;
             }, (style, renko, lineBreak) => {
                 const clean = sanitizeStyleOptions(kind, style);
                 const merged: StyleOptions = { ...hadOverrides };
                 for (const key of Object.keys(clean)) if (clean[key] !== rawStyle[key]) merged[key] = clean[key];
                 if (Object.keys(merged).length > 0) this._typeStyleOverrides[kind] = merged; else delete this._typeStyleOverrides[kind];
-                this._derivedStyleState = { ...(this._derivedStyleState ?? {}), renko, lineBreak };
+                // the dialog's renko is authoritative: a box in it is user-typed (or auto again), never the stored auto box
+                const prevState = this._derivedStyleState ?? {};
+                const nextDerived: Record<string, unknown> = { ...prevState, renko, lineBreak };
+                const storedBox = (prevState.renko as { boxSize?: unknown } | undefined)?.boxSize;
+                if (typeof prevState.autoBoxKey === 'string' && typeof storedBox === 'number' && renko.boxSize === undefined
+                    && renkoBoxKeysEqual(series.renkoSettings, renko)) {
+                    nextDerived.renko = { ...renko, boxSize: storedBox }; // box-neutral edit (colours, wicks ...): the stored auto box stays
+                } else delete nextDerived.autoBoxKey;
+                this._derivedStyleState = nextDerived;
                 series.applyOptions(clean as Partial<DerivedBarSeriesOptions>);
                 series.applyDerivedSettings(renko, lineBreak);
                 this._scheduleDraw();
             }, () => this._fireChartStyleChanged(), () => {
                 series.applyOptions(rawStyle as Partial<DerivedBarSeriesOptions>);
                 series.applyDerivedSettings(rawRenko, rawLineBreak);
+                const had = splitAutoRenkoBox(hadDerived).seed;
+                if (had) series.seedAutoBox(had.box, had.key); // Cancel keeps the stored auto box
                 if (hadOverrides) this._typeStyleOverrides[kind] = hadOverrides; else delete this._typeStyleOverrides[kind];
                 this._derivedStyleState = hadDerived;
                 this._scheduleDraw();

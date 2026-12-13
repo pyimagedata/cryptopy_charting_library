@@ -1,9 +1,9 @@
 import { Series, SeriesOptionsBase, SeriesType } from '../model/series';
 import { BarData } from '../model/data';
 import { toEpochMs } from '../helpers/time';
-import { deriveRenko, resolveRenkoBox, RenkoSettings } from './derived/renko';
+import { autoRenkoBox, deriveRenko, resolveRenkoBox, RenkoSettings } from './derived/renko';
 import { deriveLineBreak, LineBreakSettings } from './derived/line-break';
-import { derivedChartSignature, normalizeLineBreakSettings, normalizeRenkoSettings } from './derived/derived-settings';
+import { derivedChartSignature, normalizeLineBreakSettings, normalizeRenkoSettings, renkoBoxKeysEqual } from './derived/derived-settings';
 import type { DerivedBar, DerivedError, DerivedResult } from './derived/types';
 import { createDerivedRenderer } from '../renderers/derived-renderers';
 
@@ -45,6 +45,13 @@ export class DerivedBarSeries extends Series<BarData> {
     private _memoFirstTime: number | null = null;
     private _memoLast: BarData | null = null;
     private _memoForming = false;
+    /** A stored auto box (Traditional, boxSize unset) valid for one symbol / timeframe context key; used instead of re-deriving while the context matches */
+    private _seed: { box: number; key: string } | null = null;
+    /** Replay: the normal chart's box at replay start, pinned until replay stops (never recomputed from the replay buffer) */
+    private _replayBox: number | null = null;
+    /** Price tick frozen per context key (a later bar with more decimals must not change it); host override wins */
+    private _tick: { key: string; value: number } | null = null;
+    private _precisionOverride: number | null = null;
     /** Replay: the box is computed from these (full) source bars up to endIdx (the replay start), never from later bars */
     private _replayRef: { bars: readonly BarData[]; endIdx: number } | null = null;
 
@@ -57,6 +64,21 @@ export class DerivedBarSeries extends Series<BarData> {
         this._lineBreak = normalizeLineBreakSettings(lineBreak);
     }
 
+    /** Symbol / timeframe identity set by setContext (the key the auto box is stored with) */
+    get contextKey(): string { return this._contextKey; }
+
+    /**
+     * Use `box` as the auto Traditional box while the context key equals `key` (a persisted auto box restored from a layout).
+     * Another context, or new settings (applyDerivedSettings), drop it and the box is derived again.
+     */
+    seedAutoBox(box: number | null, key = ''): void {
+        this._seed = box !== null && box > 0 && key ? { box, key } : null;
+        if (this._frozenBox !== box) { // the live series already holds exactly this box (just persisted): nothing to recompute
+            this._frozenBox = null;
+            this._dirty = true;
+        }
+    }
+
     get kind(): DerivedKind { return this._kind; }
     get derivedOptions(): Readonly<DerivedBarSeriesOptions> { return this._derived; }
     get renkoSettings(): Readonly<RenkoSettings> { return this._renko; }
@@ -67,14 +89,41 @@ export class DerivedBarSeries extends Series<BarData> {
         this._options = this._derived;
     }
 
-    /** New settings (normalised): rebuilds the bricks and re-freezes the box. */
+    /**
+     * New settings (normalised): rebuilds the bricks. The frozen / seeded / replay-pinned box is kept when no box-relevant key
+     * changed (colours, wicks, open mode, source, reversal, anchor ...), so such an edit never resizes the bricks; otherwise
+     * the box is re-frozen.
+     */
     applyDerivedSettings(renko?: unknown, lineBreak?: unknown): void {
+        const prev = this._renko;
         if (renko !== undefined) this._renko = normalizeRenkoSettings(renko);
         if (lineBreak !== undefined) this._lineBreak = normalizeLineBreakSettings(lineBreak);
-        this._frozenBox = null;
+        if (!renkoBoxKeysEqual(prev, this._renko)) {
+            this._frozenBox = null;
+            this._seed = null;
+            this._replayBox = null;
+        }
         this._dirty = true;
         this.syncDerived();
         this._dataChanged.fire();
+    }
+
+    /** Host price precision (decimals) override; null = estimate the tick from the data (frozen per context). */
+    setPrecisionOverride(precision: number | null): void {
+        const p = precision === null || !Number.isFinite(precision) ? null : Math.max(0, Math.min(12, Math.round(precision)));
+        if (p === this._precisionOverride) return;
+        this._precisionOverride = p;
+        this._dirty = true;
+    }
+
+    private _currentTick(): number | undefined {
+        if (this._precisionOverride !== null) return Math.pow(10, -this._precisionOverride);
+        const t = this._tick;
+        if (t && t.key === this._contextKey) return t.value;
+        const p = this.pricePrecision;
+        if (p === null || !(p >= 0 && p <= 12)) return undefined;
+        this._tick = { key: this._contextKey, value: Math.pow(10, -p) };
+        return this._tick.value;
     }
 
     /** Symbol / timeframe identity and the timeframe length (for the forming flag). A changed key re-freezes the box. */
@@ -82,7 +131,7 @@ export class DerivedBarSeries extends Series<BarData> {
         const changed = key !== this._contextKey;
         this._contextKey = key;
         this._tfMs = Number.isFinite(timeframeMs) && timeframeMs > 0 ? timeframeMs : 0;
-        if (changed) { this._frozenBox = null; this._dirty = true; }
+        if (changed) { this._frozenBox = null; this._replayBox = null; this._dirty = true; }
     }
 
     /** The next setData is older history merged in front of the current bars: keep the frozen box. */
@@ -96,15 +145,23 @@ export class DerivedBarSeries extends Series<BarData> {
     }
 
     /**
-     * Replay: pin the ATR / percentage box to the source bars up to `endIdx` (the replay start) of `bars`, so no later
-     * bar leaks into the box size. The box is re-frozen from them now and again after any settings / context reset,
-     * until cleared with `setReplayFreeze(null)` (replay stop: back to the normal freeze on the loaded data).
+     * Replay: pin the frozen box (ATR 'last', percentage, auto traditional) to the full loaded source bars `bars`, so replay
+     * bricks use the SAME box as the normal chart (the box is one number; the bricks are still built only from the bars the
+     * series holds, i.e. up to the cursor). `endIdx` is the last index of `bars` (a smaller value limits the box to bars[0..endIdx]).
+     * Re-frozen now and again after any settings / context reset, until cleared with `setReplayFreeze(null)`.
      * Same bars + index again is a no-op.
      */
     setReplayFreeze(bars: readonly BarData[] | null, endIdx = -1): void {
         const next = bars && endIdx >= 0 ? { bars, endIdx: Math.min(endIdx, bars.length - 1) } : null;
         const cur = this._replayRef;
         if (cur === next || (cur && next && cur.bars === next.bars && cur.endIdx === next.endIdx)) return;
+        if (next && !cur) {
+            // replay start: pin the box the normal chart shows right now (frozen, else the stored auto box of this context)
+            this.syncDerived();
+            const sd = this._seed;
+            this._replayBox = this._frozenBox !== null && this._frozenBox > 0 ? this._frozenBox
+                : sd && sd.key === this._contextKey ? sd.box : null;
+        } else if (!next) this._replayBox = null;
         this._replayRef = next;
         this._frozenBox = null;
         this._dirty = true;
@@ -203,16 +260,29 @@ export class DerivedBarSeries extends Series<BarData> {
         let res: DerivedResult;
         if (this._kind === 'renko') {
             let s = this._renko;
-            if (s.boxMethod !== 'traditional') {
-                // ATR / percentage: computed once (here) and frozen, ticks and appends reuse it
+            const tick = this._currentTick();
+            // frozen box: ATR 'last' / percentage / an unset traditional box (auto nice). Rolling ATR, log and UniRenko need no freeze.
+            const needFreeze = s.style !== 'unirenko' && (
+                (s.boxMethod === 'atr' && s.atrTiming !== 'rolling') || s.boxMethod === 'percentage'
+                || (s.boxMethod === 'traditional' && !(s.boxSize !== undefined && s.boxSize > 0)));
+            if (needFreeze) {
+                // computed once (here) and frozen, ticks and appends reuse it
                 if (this._frozenBox === null || !(this._frozenBox > 0)) {
+                    // replay: the SAME box as the normal chart (all loaded bars, not just the ones up to the replay start)
                     const ref = this._replayRef;
-                    const box = ref ? resolveRenkoBox(ref.bars, s, { atrEndIdx: ref.endIdx }) : resolveRenkoBox(data, s, {});
+                    const src: readonly BarData[] = ref ? ref.bars : data;
+                    const endIdx = ref && ref.endIdx < ref.bars.length - 1 ? ref.endIdx : undefined;
+                    let box: number;
+                    const seed = this._seed;
+                    if (this._replayBox !== null && this._replayBox > 0) box = this._replayBox;
+                    else if (s.boxMethod === 'traditional' && seed && seed.key === this._contextKey) box = seed.box;
+                    else if (s.boxMethod === 'traditional') box = src.length > 0 ? autoRenkoBox(src[endIdx ?? src.length - 1].close, tick) : NaN;
+                    else box = resolveRenkoBox(src, s, { tick, atrEndIdx: endIdx });
                     this._frozenBox = Number.isFinite(box) && box > 0 ? box : null;
                 }
                 s = { ...s, boxMethod: 'traditional', boxSize: this._frozenBox ?? NaN };
             }
-            res = deriveRenko(data, s, { formingLast: forming });
+            res = deriveRenko(data, s, { formingLast: forming, tick });
         } else {
             res = deriveLineBreak(data, this._lineBreak, { formingLast: forming });
         }

@@ -648,13 +648,13 @@ export class ReplayController {
     }
 
     /**
-     * Brick charts: (re)pin the box size to the source bars up to the replay start. Called before every full
-     * presentation and by the chart after it swapped the main series during replay.
+     * Brick charts: (re)pin the frozen box (ATR 'last' / percentage / auto) to ALL loaded source bars, so replay bricks use
+     * the same box as the normal chart (the bricks themselves are still built only from the bars up to the cursor).
+     * Called before every full presentation and by the chart after it swapped the main series during replay.
      */
     reapplyFreeze(): void {
         if (!this._active || this._startCursor === null || !this._spec || !this._adapter.setReplayFreeze) return;
-        const k = revealedCount(this._buffer, this._startCursor, this._spec, this._unit);
-        this._adapter.setReplayFreeze(this._buffer, k - 1);
+        this._adapter.setReplayFreeze(this._buffer, this._buffer.length - 1);
     }
 
     /**

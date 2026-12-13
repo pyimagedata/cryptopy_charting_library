@@ -1,9 +1,11 @@
 // Tests for DerivedBarSeries (Renko / Line Break main series) and the derived settings. Run: node scripts/run-derived-bar-series-test.mjs
 import assert from 'node:assert/strict';
 import { DerivedBarSeries } from '../src/series/derived-bar-series';
+import { deriveRenko } from '../src/series/derived/renko';
 import { BarData } from '../src/model/data';
 import {
     normalizeRenkoSettings, normalizeLineBreakSettings, defaultRenkoSettings, roundBoxSize, normalizeDerivedBlob,
+    legacyRenkoSettings, renkoBoxKeysEqual, restoreDerivedState, withAutoRenkoBox, splitAutoRenkoBox,
 } from '../src/series/derived/derived-settings';
 import { normalizeChartStyleState, STYLE_SCHEMA } from '../src/renderers/chart-style-state';
 import { createDerivedRenderer, RenkoRenderer, LineBreakRenderer } from '../src/renderers/derived-renderers';
@@ -133,8 +135,8 @@ test('Line Break series: lines, no box size', () => {
 });
 
 test('invalid box size gives no bricks and an error, price range uses brick high/low', () => {
-    const s = new DerivedBarSeries('renko', {}, { boxMethod: 'traditional' });
-    s.setData(walk(50));
+    const s = new DerivedBarSeries('renko', {}, { boxMethod: 'atr', atrLength: 14 });
+    s.setData(walk(1));
     assert.equal(s.displayData.length, 0);
     assert.equal(s.error, 'invalid-box-size');
     const t = new DerivedBarSeries('renko', {}, { boxMethod: 'traditional', boxSize: 2 });
@@ -147,6 +149,7 @@ test('invalid box size gives no bricks and an error, price range uses brick high
 
 test('settings normalisation (renko)', () => {
     assert.deepEqual(normalizeRenkoSettings(undefined), defaultRenkoSettings());
+    assert.equal(defaultRenkoSettings().boxMethod, 'traditional'); // new charts: Traditional, auto nice box
     const n = normalizeRenkoSettings({ boxMethod: 'bogus', boxSize: -3, atrLength: 1, percent: 99, source: 'x', reversal: 50, wicks: 'yes' });
     assert.equal(n.boxMethod, 'atr');
     assert.equal(n.boxSize, undefined);
@@ -207,6 +210,257 @@ test('renderer draws provisional bricks at reduced alpha and restores it', () =>
     createDerivedRenderer(s).draw({ context: ctx, horizontalPixelRatio: 1, verticalPixelRatio: 1 }, [bar(false, 10), bar(true, 30)] as any, '#000', 12);
     assert.ok(alphas.includes(1) && alphas.some((a) => a < 1));
     assert.equal(ctx.globalAlpha, 1);
+});
+
+test('variant keys: round trip through the chart style state, only valid keys survive', () => {
+    const renko = {
+        boxMethod: 'log', percent: 0.5, source: 'hl', reversal: 3, style: 'custom', trendOffset: 25, reversalOffset: 40,
+        uniTrendTicks: 12, uniReversalTicks: 24, uniOpenTicks: 2, atrTiming: 'rolling', rounding: 'nice', anchor: 'first',
+        wickMode: 'counter', openMode: 'real', hlOrder: 'candle', bogus: 1,
+    };
+    const st = normalizeChartStyleState({ type: 'renko', derived: { renko } });
+    const r = (st.derived as any).renko;
+    assert.equal(r.bogus, undefined);
+    const { bogus: _b, ...expected } = renko;
+    assert.deepEqual(r, { ...expected, atrLength: 14, wicks: true }); // legacy base keys fill in; wicks follows wickMode !== 'off'
+    assert.deepEqual(normalizeChartStyleState(JSON.parse(JSON.stringify(st))), st);
+    const bad = normalizeRenkoSettings({ boxMethod: 'atr', style: 'nope', trendOffset: 500, atrTiming: 'x', openMode: 3, uniTrendTicks: 'a' });
+    assert.equal(bad.style, undefined);
+    assert.equal(bad.trendOffset, 99);
+    assert.equal(bad.atrTiming, undefined);
+    assert.equal(bad.openMode, undefined);
+    assert.equal(bad.uniTrendTicks, undefined);
+});
+
+test('variant keys: a patch on a legacy blob adds only that key (nothing else leaks in)', () => {
+    const legacy = legacyRenkoSettings();
+    const patched = normalizeRenkoSettings({ ...legacy, rounding: 'nice' });
+    assert.deepEqual(patched, { ...legacy, rounding: 'nice' });
+    const cleared = normalizeRenkoSettings({ ...defaultRenkoSettings(), boxSize: undefined });
+    assert.equal('boxSize' in cleared, false); // an emptied box field = auto
+});
+
+test('old layout: Renko without a saved renko object restores as legacy ATR 14', () => {
+    const d = restoreDerivedState('renko', undefined) as any;
+    assert.deepEqual(d.renko, legacyRenkoSettings());
+    assert.equal(d.renko.boxMethod, 'atr');
+    assert.equal(d.renko.style, undefined);
+    const keep = restoreDerivedState('renko', { lineBreak: { lines: 4 } }) as any;
+    assert.deepEqual(keep.lineBreak, { lines: 4 });
+    assert.deepEqual(keep.renko, legacyRenkoSettings());
+    const saved = { renko: { boxMethod: 'traditional', boxSize: 2 } };
+    assert.equal(restoreDerivedState('renko', saved), saved);             // a saved object is untouched
+    assert.equal(restoreDerivedState('candles', undefined), undefined);   // other chart types: nothing added
+    // and the series built from it behaves like the old layout: ATR box, no variant keys in the signature
+    const s = new DerivedBarSeries('renko', {}, d.renko);
+    assert.equal(s.signature, 'renko:atr/14/close/2/0');
+    assert.equal(new DerivedBarSeries('renko').renkoSettings.boxMethod, 'traditional'); // a new chart gets the new default
+});
+
+test('auto box persistence: stored with its context key, once per context, user box untouched', () => {
+    const KA = 'BTCUSDT|binance|1h';
+    const KB = 'ETHUSDT|binance|1h';
+    const s = new DerivedBarSeries('renko', {}, defaultRenkoSettings());
+    s.setContext(KA, 3_600_000);
+    s.setData(walk(300));
+    assert.ok(s.boxSize > 0);
+    assert.equal(s.contextKey, KA);
+    const first = withAutoRenkoBox(undefined, s.renkoSettings, s.boxSize, s.contextKey) as any;
+    assert.equal(first.renko.boxSize, s.boxSize);
+    assert.equal(first.renko.boxMethod, 'traditional');
+    assert.equal(first.autoBoxKey, KA);
+    // same context: not written again, a different resolved box does not replace it
+    assert.equal(withAutoRenkoBox(first, s.renkoSettings, s.boxSize * 2, KA), null);
+    // another symbol / timeframe: re-derived box + key replace the stored auto box
+    const other = withAutoRenkoBox(first, s.renkoSettings, 42, KB) as any;
+    assert.equal(other.renko.boxSize, 42);
+    assert.equal(other.autoBoxKey, KB);
+    // a user-typed box (boxSize without autoBoxKey) stays, in any context
+    const user = { renko: { ...defaultRenkoSettings(), boxSize: 7 } };
+    assert.equal(withAutoRenkoBox(user, s.renkoSettings, 3, KA), null);
+    assert.equal(withAutoRenkoBox(user, s.renkoSettings, 3, KB), null);
+    // a series that already has an explicit box is not touched; not for ATR, UniRenko, invalid box or key
+    assert.equal(withAutoRenkoBox(first, { ...s.renkoSettings, boxSize: 5 }, 3, KB), null);
+    assert.equal(withAutoRenkoBox(undefined, legacyRenkoSettings(), 3, KA), null);
+    assert.equal(withAutoRenkoBox(undefined, { ...defaultRenkoSettings(), style: 'unirenko' }, 3, KA), null);
+    assert.equal(withAutoRenkoBox(undefined, defaultRenkoSettings(), NaN, KA), null);
+    assert.equal(withAutoRenkoBox(undefined, defaultRenkoSettings(), 3, ''), null);
+    assert.deepEqual((withAutoRenkoBox({ lineBreak: { lines: 2 } }, defaultRenkoSettings(), 3, KA) as any).lineBreak, { lines: 2 });
+    // restore: the stored auto box seeds a fresh auto series
+    const sp = splitAutoRenkoBox(first);
+    assert.equal((sp.renko as any).boxSize, undefined);
+    assert.deepEqual(sp.seed, { box: s.boxSize, key: KA });
+    assert.equal(splitAutoRenkoBox(user).seed, null);                       // user box: kept in the settings
+    assert.equal((splitAutoRenkoBox(user).renko as any).boxSize, 7);
+    const data = walk(300);
+    const same = new DerivedBarSeries('renko', {}, sp.renko);
+    same.setContext(KA, 3_600_000);
+    same.seedAutoBox(sp.seed!.box, sp.seed!.key);
+    same.setData(data);
+    assert.equal(same.boxSize, s.boxSize);                                  // same context: same box, same bricks
+    assert.equal(same.displayData.length, s.displayData.length);
+    assert.equal(same.renkoSettings.boxSize, undefined);                    // still auto (dialog shows the resolved box)
+    // another symbol: the seed is ignored, the box is derived again from the new data
+    const scaled = data.map((b) => ({ ...b, open: b.open * 10, high: b.high * 10, low: b.low * 10, close: b.close * 10 }));
+    const diff = new DerivedBarSeries('renko', {}, sp.renko);
+    diff.setContext(KB, 3_600_000);
+    diff.seedAutoBox(sp.seed!.box, sp.seed!.key);
+    diff.setData(scaled);
+    assert.notEqual(diff.boxSize, s.boxSize);
+    assert.ok(Math.abs(diff.boxSize / s.boxSize - 10) < 3);
+    // a symbol change on a live seeded series re-derives too
+    same.setContext(KB, 3_600_000);
+    same.setData(scaled);
+    assert.equal(same.boxSize, diff.boxSize);
+    // new settings drop the seed
+    same.setContext(KA, 3_600_000);
+    same.setData(data);
+    same.applyDerivedSettings({ ...defaultRenkoSettings() });
+    assert.ok(same.boxSize > 0);
+});
+
+test('UniRenko without a price tick: invalid-box-size error, empty bricks', () => {
+    const s = new DerivedBarSeries('renko', {}, { ...defaultRenkoSettings(), style: 'unirenko' });
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    s.setData(walk(300).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) })));
+    assert.equal(s.pricePrecision, 2);
+    assert.ok(s.displayData.length > 0, 'with data the tick is known');
+    const fresh = new DerivedBarSeries('renko', {}, { ...defaultRenkoSettings(), style: 'unirenko' });
+    fresh.setData([]);
+    assert.equal(fresh.pricePrecision, null);
+    assert.equal(fresh.error, 'invalid-box-size');
+    s.setData([]);
+    s.setContext('other|ctx|1h', 3_600_000);
+    s.setData([]);
+    assert.equal(s.pricePrecision, null);
+    assert.equal(s.error, 'invalid-box-size');
+    assert.equal(s.displayData.length, 0);
+});
+
+test('real open: realOpenY reaches the renderer and the body runs from it to the close', () => {
+    const s = new DerivedBarSeries('renko', {}, { ...defaultRenkoSettings(), boxSize: 1, openMode: 'real' });
+    s.setData(walk(200));
+    const reals = s.displayData.filter((b) => typeof (b as any).realOpen === 'number');
+    assert.ok(reals.length > 10);
+    const coords = s.calculateCoordinates({ indexToCoordinate: (i: number) => i * 10 } as any, { priceToCoordinate: (p: number) => 1000 - p * 10 } as any, 0, 5);
+    assert.equal(coords[1].realOpenY, 1000 - (s.displayData[1] as any).realOpen * 10);
+    // renderer: bar 1 open 10 -> brick close 11, real open 10.5; px: y = 1000 - 10 p
+    const rects: Array<[number, number, number, number]> = [];
+    const ctx: any = { globalAlpha: 1, fillStyle: '', fillRect(x: number, y: number, w: number, h: number) { rects.push([x, y, w, h]); } };
+    const mk = (extra: object) => ({ index: 0, x: 50, data: { time: 1, open: 10, high: 11, low: 10, close: 11, srcIndex: 0, srcTime: 1, dir: 1 }, openY: 900, closeY: 890, highY: 890, lowY: 900, ...extra });
+    const draw = (series: DerivedBarSeries, bar: object) => { rects.length = 0; createDerivedRenderer(series).draw({ context: ctx, horizontalPixelRatio: 1, verticalPixelRatio: 1 }, [bar] as any, '#000', 12); return rects.filter((r) => r[2] > 3)[0]; };
+    const body = draw(s, mk({ realOpenY: 895 })); // real open between open and close
+    assert.equal(body[1], 890);
+    assert.equal(body[3], 5);
+    const bodyDown = draw(s, mk({ realOpenY: 880, highY: 880 })); // real open above the close, inside the wick range
+    assert.equal(bodyDown[1], 880);
+    assert.equal(bodyDown[3], 10);
+    const clamped = draw(s, mk({ realOpenY: 850 })); // real open beyond the brick's [low, high]: clamped to the high (autoscale range)
+    assert.equal(clamped[1], 890);
+    assert.equal(clamped[3], 1);                              // clamped onto the close: minimal body, nothing above the scaled range
+    const plain = new DerivedBarSeries('renko', {}, { ...defaultRenkoSettings(), boxSize: 1 }); // openMode 'renko': realOpenY ignored
+    const b2 = draw(plain, mk({ realOpenY: 880 }));
+    assert.equal(b2[1], 890);
+    assert.equal(b2[3], 10);
+});
+
+const scaleBars = (bars: BarData[], f: number): BarData[] => bars.map((b) => ({ ...b, open: b.open * f, high: b.high * f, low: b.low * f, close: b.close * f }));
+
+test('seeding the persisted auto box does not recompute; the stored box survives re-freezes of the same context', () => {
+    const K = 'BTCUSDT|binance|1h';
+    const data = walk(300);
+    const s = new DerivedBarSeries('renko', {}, defaultRenkoSettings());
+    s.setContext(K, 3_600_000);
+    s.setData(data);
+    const box = s.boxSize;
+    const v = s.derivedVersion;
+    s.seedAutoBox(box, K);
+    assert.equal(s.derivedVersion, v);                       // the live series already holds this box: no rebuild
+    // a later re-freeze (replay start / stop) in the same context reuses the stored box, not the current price
+    s.setReplayFreeze(scaleBars(data, 10), 299);
+    assert.equal(s.boxSize, box);
+    s.setReplayFreeze(null);
+    s.setData(scaleBars(data, 10).map((b, i) => ({ ...b, time: (T0 + (i + 5000) * MIN) as any }))); // new dataset: frozen box dropped
+    assert.equal(s.boxSize, box);                            // seed of this context still applies
+    s.setContext('ETHUSDT|binance|1h', 3_600_000);
+    assert.notEqual(s.boxSize, box);                         // another context: derived again
+});
+
+test('dialog edits: box-neutral keys keep the frozen box, box-relevant keys re-freeze', () => {
+    const data = walk(300);
+    const s = new DerivedBarSeries('renko', {}, defaultRenkoSettings());
+    s.setData(data);
+    const box = s.boxSize;
+    s.setData(scaleBars(data, 10));                           // same first time: the box stays frozen while the price moved
+    assert.equal(s.boxSize, box);
+    s.applyDerivedSettings({ ...defaultRenkoSettings(), wickMode: 'full', openMode: 'real', reversal: 3, anchor: 'first' });
+    assert.equal(s.boxSize, box);                            // wicks / open / reversal / anchor: same box
+    s.applyDerivedSettings({ ...defaultRenkoSettings(), wickMode: 'full', openMode: 'real', reversal: 3, anchor: 'first' });
+    assert.equal(s.boxSize, box);                            // unchanged settings: same
+    s.applyDerivedSettings({ ...defaultRenkoSettings(), rounding: 'nice' });
+    assert.notEqual(s.boxSize, box);                         // rounding is box-relevant: re-frozen from the current price
+    assert.equal(renkoBoxKeysEqual(defaultRenkoSettings(), { ...defaultRenkoSettings(), wickMode: 'full', hlOrder: 'candle' }), true);
+    assert.equal(renkoBoxKeysEqual(defaultRenkoSettings(), { ...defaultRenkoSettings(), boxSize: 3 }), false);
+});
+
+test('replay pins the normal chart box at replay start (ATR last, auto); later bars never change it', () => {
+    for (const settings of [defaultRenkoSettings(), { ...legacyRenkoSettings() }]) {
+        const data = walk(400);
+        const s = new DerivedBarSeries('renko', {}, settings);
+        s.setContext('X|y|1h', 3_600_000);
+        s.setData(data);
+        const normal = s.boxSize;
+        const grown = [...data, ...scaleBars(walk(200, 9), 5).map((b, i) => ({ ...b, time: (T0 + (400 + i) * MIN) as any }))];
+        s.setReplayFreeze(data, 399);                         // replay start
+        s.setData(data.slice(0, 120));
+        assert.equal(s.boxSize, normal);
+        s.setReplayFreeze(grown, grown.length - 1);           // buffer grew (live bar ingested) + a full present
+        s.setData(data.slice(0, 150));
+        assert.equal(s.boxSize, normal, 'pinned, not recomputed from the grown buffer');
+        s.setReplayFreeze(grown, 200);                        // start moved
+        assert.equal(s.boxSize, normal);
+        s.setReplayFreeze(null);                              // stop: normal derivation again
+        s.setData(data);
+        assert.equal(s.boxSize, normal);
+    }
+});
+
+test('UniRenko tick: frozen per context, a later bar with more decimals does not change it; host override wins', () => {
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    const two = walk(200).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) }));
+    const uni = { ...defaultRenkoSettings(), style: 'unirenko', uniTrendTicks: 50, uniReversalTicks: 100, uniOpenTicks: 0 };
+    const s = new DerivedBarSeries('renko', {}, uni);
+    s.setContext('A|x|1h', 3_600_000);
+    s.setData(two);
+    assert.equal(s.pricePrecision, 2);
+    assert.ok(Math.abs(s.boxSize - 0.5) < 1e-9);             // 50 ticks of 0.01
+    const withNoise = [...two, { ...two[199], time: (T0 + 200 * MIN) as any, close: 100.123456, high: 100.123456 }];
+    s.setData(withNoise);
+    assert.equal(s.pricePrecision, 6);
+    assert.ok(Math.abs(s.boxSize - 0.5) < 1e-9, 'tick stays 0.01 inside the context');
+    s.setContext('B|x|1h', 3_600_000);                        // a new context re-estimates
+    s.setData(withNoise);
+    assert.ok(Math.abs(s.boxSize - 50e-6) < 1e-9);
+    s.setPrecisionOverride(3);                                // host precision wins
+    assert.ok(Math.abs(s.boxSize - 0.05) < 1e-9);
+});
+
+test('Renko: invalid (NaN) first price is skipped, valid data unchanged', () => {
+    const data = walk(200);
+    const st = { ...defaultRenkoSettings(), boxSize: 1 };
+    const ref = deriveRenko(data, st, {});
+    const bad: BarData = { time: (T0 - MIN) as any, open: NaN, high: NaN, low: NaN, close: NaN, volume: 1 };
+    const withBad = deriveRenko([bad, ...data], st, {});
+    assert.ok(ref.bricks.length > 10);
+    assert.equal(withBad.error, undefined);
+    assert.deepEqual(withBad.bricks.map((b) => [b.open, b.close]), ref.bricks.map((b) => [b.open, b.close]));
+    const hl = deriveRenko([bad, ...data], { ...st, source: 'hl' }, {});
+    assert.ok(hl.bricks.length > 10);
+});
+
+test('normalizeDerivedBlob: a junk renko value restores as legacy', () => {
+    assert.deepEqual((normalizeDerivedBlob({ renko: 'x' }) as any).renko, legacyRenkoSettings());
+    assert.deepEqual((normalizeDerivedBlob({ renko: null }) as any).renko, legacyRenkoSettings());
 });
 
 console.log(`${passed} passed`);

@@ -3,11 +3,12 @@ import { HeikenAshiSeriesOptions } from '../series/heiken-ashi-series';
 import { ThemeType } from '../helpers/themes';
 import { t, onLanguageChange, getCurrentLanguage } from '../helpers/translations';
 import { ChartTypeId } from '../renderers/chart-style-helpers';
-import type { RenkoSettings } from '../series/derived/renko';
+import type { RenkoSettings, RenkoStyle } from '../series/derived/renko';
 import type { LineBreakSettings } from '../series/derived/line-break';
 import {
     normalizeRenkoSettings, normalizeLineBreakSettings, RENKO_ATR_MIN, RENKO_ATR_MAX, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX,
-    RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, LINE_BREAK_LINES_MIN, LINE_BREAK_LINES_MAX,
+    RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, RENKO_OFFSET_PCT_MIN, RENKO_TREND_OFFSET_PCT_MAX, RENKO_REVERSAL_OFFSET_PCT_MAX,
+    RENKO_UNI_TICKS_MIN, RENKO_UNI_TICKS_MAX, RENKO_UNI_OPEN_TICKS_MAX, LINE_BREAK_LINES_MIN, LINE_BREAK_LINES_MAX,
 } from '../series/derived/derived-settings';
 import { StyleOptions, STYLE_ROWS, StyleRow, toHexColor, colorAlpha, hexWithAlpha } from '../renderers/chart-style-state';
 import { getAlertSettings, setAlertSetting, AlertSettingKey } from '../alerts/alert-settings';
@@ -428,14 +429,14 @@ export class ChartSettingsModal {
     /**
      * Symbol tab of Renko / Line Break: appearance rows + the derivation settings. `onLive(style, renko, lineBreak)`
      * on every change (live apply), `onCommit` on OK, Cancel / close calls `onRestore()`.
-     * `suggestBox()` gives the current ATR-based brick size used to prefill "Traditional" when no box size is set.
+     * `autoBox()` gives the resolved auto box (or null): shown in the placeholder of an unset Traditional box, "Auto (2.5)".
      */
     showDerivedStyle(
         type: 'renko' | 'line-break',
         initialStyle: StyleOptions,
         initialRenko: RenkoSettings,
         initialLineBreak: LineBreakSettings,
-        suggestBox: () => number | null,
+        autoBox: () => number | null,
         onLive: (style: StyleOptions, renko: RenkoSettings, lineBreak: Required<LineBreakSettings>) => void,
         onCommit: () => void,
         onRestore: () => void,
@@ -472,26 +473,54 @@ export class ChartSettingsModal {
                 return;
             }
             this._content.appendChild(this._createSectionTitle(t('BRICKS')));
-            const methods: Array<[RenkoSettings['boxMethod'], string]> = [['atr', t('ATR')], ['traditional', t('Traditional')], ['percentage', t('Percentage')]];
-            this._content.appendChild(this._createChoiceRow(t('Box size method'), methods, renko.boxMethod, (v) => {
-                const p: Partial<RenkoSettings> = { boxMethod: v };
-                if (v === 'traditional' && renko.boxSize === undefined) {
-                    const hint = suggestBox();
-                    if (hint !== null && hint > 0) p.boxSize = hint;
+            const styleId = renko.style ?? 'classic';
+            const uni = styleId === 'unirenko';
+            const styles: Array<[RenkoStyle, string]> = [
+                ['classic', t('Classic')], ['median', t('Median')], ['geometric', t('Geometric')], ['turbo', t('Turbo')],
+                ['custom', t('Custom')], ['unirenko', t('UniRenko')],
+            ];
+            this._content.appendChild(this._createChoiceRow(t('Style'), styles, styleId, (v) => patchRenko({ style: v }, true)));
+            if (!uni) {
+                const methods: Array<[RenkoSettings['boxMethod'], string]> = [
+                    ['traditional', t('Traditional')], ['atr', t('ATR')], ['percentage', t('Percentage')], ['log', t('Logarithmic')],
+                ];
+                this._content.appendChild(this._createChoiceRow(t('Box size method'), methods, renko.boxMethod, (v) => patchRenko(v === 'percentage' || v === 'log' ? { boxMethod: v, percent: renko.percent ?? 1 } : { boxMethod: v }, true))); // write the shown default so the chart never errors
+                if (renko.boxMethod === 'traditional') {
+                    this._content.appendChild(this._createNumberRow(t('Box size'), renko.boxSize ?? null, 0, 1e12, 'any',
+                        (v) => { if (v > 0) patchRenko({ boxSize: v }); }, { placeholder: (() => { const b = autoBox(); return b !== null && b > 0 ? `${t('Auto')} (${Number(b.toPrecision(8))})` : t('Auto'); })(), onClear: () => patchRenko({ boxSize: undefined }) }));
+                } else if (renko.boxMethod === 'atr') {
+                    this._content.appendChild(this._createNumberRow(t('ATR length'), renko.atrLength ?? 14, RENKO_ATR_MIN, RENKO_ATR_MAX, 1, (v) => patchRenko({ atrLength: v })));
+                    const timings: Array<['last' | 'rolling', string]> = [['last', t('Last value')], ['rolling', t('Rolling')]];
+                    this._content.appendChild(this._createChoiceRow(t('ATR timing'), timings, renko.atrTiming ?? 'last', (v) => patchRenko({ atrTiming: v })));
+                } else if (renko.boxMethod === 'percentage') {
+                    this._content.appendChild(this._createNumberRow(t('Percent'), renko.percent ?? 1, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX, 'any', (v) => patchRenko({ percent: v })));
+                } else {
+                    this._content.appendChild(this._createNumberRow(t('Log step %'), renko.percent ?? 1, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX, 'any', (v) => patchRenko({ percent: v })));
                 }
-                patchRenko(p, true);
-            }));
-            if (renko.boxMethod === 'traditional') {
-                this._content.appendChild(this._createNumberRow(t('Box size'), renko.boxSize ?? 0, 0, 1e12, 'any', (v) => { if (v > 0) patchRenko({ boxSize: v }); }));
-            } else if (renko.boxMethod === 'atr') {
-                this._content.appendChild(this._createNumberRow(t('ATR length'), renko.atrLength ?? 14, RENKO_ATR_MIN, RENKO_ATR_MAX, 1, (v) => patchRenko({ atrLength: v })));
-            } else {
-                this._content.appendChild(this._createNumberRow(t('Percent'), renko.percent ?? 1, RENKO_PERCENT_MIN, RENKO_PERCENT_MAX, 'any', (v) => patchRenko({ percent: v })));
+                if (renko.boxMethod === 'atr' || renko.boxMethod === 'percentage') {
+                    const roundings: Array<['none' | 'tick' | 'nice', string]> = [['none', t('None')], ['tick', t('Tick')], ['nice', t('Nice')]];
+                    // unset (legacy) = no rounding: shown as None, and None writes nothing
+                    this._content.appendChild(this._createChoiceRow(t('Rounding'), roundings, renko.rounding ?? 'none', (v) => patchRenko({ rounding: v === 'none' ? undefined : v })));
+                }
             }
             const sources: Array<[RenkoSettings['source'], string]> = [['close', t('Close')], ['hl', t('High-Low source')]];
             this._content.appendChild(this._createChoiceRow(t('Source'), sources, renko.source, (v) => patchRenko({ source: v })));
-            this._content.appendChild(this._createNumberRow(t('Reversal (boxes)'), renko.reversal ?? 2, RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, 1, (v) => patchRenko({ reversal: v })));
-            this._content.appendChild(this._createStyleRow({ kind: 'bool', label: 'Wicks', key: 'wicks' }, { wicks: renko.wicks === true }, (_k, v) => patchRenko({ wicks: v === true })));
+            if (!uni) this._content.appendChild(this._createNumberRow(t('Reversal (boxes)'), renko.reversal ?? 2, RENKO_REVERSAL_MIN, RENKO_REVERSAL_MAX, 1, (v) => patchRenko({ reversal: v })));
+            if (styleId === 'custom') {
+                this._content.appendChild(this._createNumberRow(t('Trend offset %'), renko.trendOffset ?? 0, RENKO_OFFSET_PCT_MIN, RENKO_TREND_OFFSET_PCT_MAX, 'any', (v) => patchRenko({ trendOffset: v })));
+                this._content.appendChild(this._createNumberRow(t('Reversal offset %'), renko.reversalOffset ?? 0, RENKO_OFFSET_PCT_MIN, RENKO_REVERSAL_OFFSET_PCT_MAX, 'any', (v) => patchRenko({ reversalOffset: v })));
+            }
+            if (uni) {
+                this._content.appendChild(this._createNumberRow(t('Trend ticks'), renko.uniTrendTicks ?? 10, RENKO_UNI_TICKS_MIN, RENKO_UNI_TICKS_MAX, 1, (v) => patchRenko({ uniTrendTicks: v })));
+                this._content.appendChild(this._createNumberRow(t('Reversal ticks'), renko.uniReversalTicks ?? 20, RENKO_UNI_TICKS_MIN, RENKO_UNI_TICKS_MAX, 1, (v) => patchRenko({ uniReversalTicks: v })));
+                this._content.appendChild(this._createNumberRow(t('Open offset ticks'), renko.uniOpenTicks ?? 0, 0, RENKO_UNI_OPEN_TICKS_MAX, 1, (v) => patchRenko({ uniOpenTicks: v })));
+            }
+            const anchors: Array<['aligned' | 'first', string]> = [['aligned', t('Aligned')], ['first', t('First price')]];
+            this._content.appendChild(this._createChoiceRow(t('Grid anchor'), anchors, renko.anchor ?? 'aligned', (v) => patchRenko({ anchor: v })));
+            const wickModes: Array<['off' | 'full' | 'counter', string]> = [['off', t('Off')], ['full', t('Full')], ['counter', t('Counter side')]];
+            this._content.appendChild(this._createChoiceRow(t('Wicks'), wickModes, renko.wickMode ?? (renko.wicks ? 'full' : 'off'), (v) => patchRenko({ wickMode: v })));
+            const opens: Array<['renko' | 'real', string]> = [['renko', t('Brick open')], ['real', t('Real open')]];
+            this._content.appendChild(this._createChoiceRow(t('Open shown'), opens, renko.openMode ?? 'renko', (v) => patchRenko({ openMode: v })));
         };
         this._updateSidebarState();
         this._renderContent();
@@ -508,7 +537,7 @@ export class ChartSettingsModal {
         return row;
     }
 
-    private _createNumberRow(label: string, value: number, min: number, max: number, step: number | 'any', onChange: (v: number) => void): HTMLElement {
+    private _createNumberRow(label: string, value: number | null, min: number, max: number, step: number | 'any', onChange: (v: number) => void, extra?: { placeholder?: string; onClear?: () => void }): HTMLElement {
         const wrap = document.createElement('div');
         wrap.style.cssText = 'display: grid; grid-template-columns: 206px 120px; align-items: center; gap: 10px; margin-top: 12px;';
         const l = document.createElement('div');
@@ -519,9 +548,11 @@ export class ChartSettingsModal {
         input.min = String(min);
         input.max = String(max);
         input.step = String(step);
-        input.value = String(value);
-        input.style.cssText = this._selectStyle() + 'min-width: 0; width: 100px;';
+        input.value = value === null ? '' : String(value);
+        if (extra?.placeholder) input.placeholder = extra.placeholder;
+        input.style.cssText = this._selectStyle() + (extra?.placeholder ? 'min-width: 0; width: 120px; padding-left: 8px; padding-right: 4px;' : 'min-width: 0; width: 100px;');
         input.addEventListener('input', () => {
+            if (input.value === '' && extra?.onClear) { extra.onClear(); return; }
             const v = Number(input.value);
             if (input.value !== '' && Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
         });

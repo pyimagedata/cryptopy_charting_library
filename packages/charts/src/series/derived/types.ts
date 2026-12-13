@@ -11,6 +11,8 @@ export type DerivedBar = BarData & {
     dir: 1 | -1;
     wickHigh?: number;
     wickLow?: number;
+    /** Renko openMode 'real': the first source price of the brick (open/close stay the Renko body). */
+    realOpen?: number;
 };
 
 export type DerivedError = 'invalid-box-size' | 'box-too-small' | 'invalid-settings';
@@ -31,6 +33,8 @@ export interface DerivedOpts {
     atrEndIdx?: number;
     /** The last source bar is still forming: its derived bars are provisional. */
     formingLast?: boolean;
+    /** Price tick (smallest price step) of the symbol: box rounding and the UniRenko tick distances need it. */
+    tick?: number;
     /** Cap on derived bars (default 50000). */
     maxBricks?: number;
 }

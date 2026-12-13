@@ -36,6 +36,8 @@ export interface BarWithCoordinates {
     highY?: Coordinate;
     lowY?: Coordinate;
     closeY?: Coordinate;
+    /** Derived bars with a real open (Renko openMode 'real'): Y of that price */
+    realOpenY?: Coordinate;
     // For line/area
     y?: Coordinate;
 }
@@ -251,6 +253,8 @@ export abstract class Series<TData extends SeriesDataItem = SeriesDataItem> {
                     highY: priceScale.priceToCoordinate(item.high),
                     lowY: priceScale.priceToCoordinate(item.low),
                     closeY: priceScale.priceToCoordinate(item.close),
+                    ...(typeof (item as unknown as { realOpen?: unknown }).realOpen === 'number'
+                        ? { realOpenY: priceScale.priceToCoordinate((item as unknown as { realOpen: number }).realOpen) } : {}),
                 });
             } else if (isLineData(item)) {
                 result.push({
